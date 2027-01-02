@@ -6,6 +6,7 @@ import { useChartEntrance } from "@/lib/use-chart-entrance";
 import { Disc3 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
+import { useInventory } from "@/features/inventory";
 import type { SpoolRead } from "@/types";
 import { spoolDisplayColor, spoolFillPercent, isLowSpool } from "@/features/printers/spool-display";
 import { SpoolFillMeter } from "@/features/printers/spool-fill-meter";
@@ -193,27 +194,58 @@ export function SpoolsWidget() {
 
 function Spools({ session }: { session: number }) {
   const { t } = useI18n();
+  const stock = useInventory();
+  if (stock.isError)
+    return (
+      <Panel title={t("Spools")}>
+        <ReadError message={t("workshop.spoolsUnavailable")} retry={() => void stock.refetch()} />
+      </Panel>
+    );
+  if (stock.isPending)
+    return (
+      <Panel title={t("Spools")}>
+        <WidgetLoading />
+      </Panel>
+    );
+  if (stock.data.source === "spoolman") return <ExternalSpools session={session} />;
+  const rolls = stock.data.spools
+    .filter((roll) => !roll.archived)
+    .map((roll) => ({
+      id: roll.id,
+      name: roll.name,
+      filament_name: null,
+      material: roll.material,
+      color_hex: roll.color_hex,
+      vendor_name: roll.vendor,
+      remaining_weight: roll.remaining_g,
+      used_weight: roll.initial_g - roll.remaining_g,
+    }));
+  return <Shelf rolls={rolls} empty={t("materials.empty")} />;
+}
+
+type ShelfRoll = Pick<
+  SpoolRead,
+  | "id"
+  | "name"
+  | "filament_name"
+  | "material"
+  | "color_hex"
+  | "vendor_name"
+  | "remaining_weight"
+  | "used_weight"
+>;
+
+function ExternalSpools({ session }: { session: number }) {
+  const { t } = useI18n();
   const status = useMaterialsSpoolmanStatus(session);
   const base = status.data?.enabled && status.data.base_url ? status.data : null;
   const inventory = useConfirmedSpools(session, base);
-  const rows =
-    inventory.data?.kind === "available"
-      ? inventory.data.rows
-          .map((spool) => ({ spool, percent: spoolFillPercent(spool) }))
-          .sort((a, b) => (a.percent ?? 101) - (b.percent ?? 101))
-          .slice(0, SPOOL_LIMIT)
-      : [];
-  const low = rows.filter(({ percent }) => percent !== null && isLowSpool(percent)).length;
+  if (inventory.data?.kind === "available" && !status.isError && !inventory.isError)
+    return <Shelf rolls={inventory.data.rows} empty={t("workshop.noSpools")} />;
   return (
     <Panel
       title={t("Spools")}
-      status={low > 0 && t("workshop.lowSpools", { value1: formatNumber(low), count: low })}
-      action={
-        <PanelLink
-          href={low > 0 ? "/materials?stock=low" : "/materials"}
-          label={t("workshop.openMaterials")}
-        />
-      }
+      action={<PanelLink href="/materials" label={t("workshop.openMaterials")} />}
     >
       {(status.isError || inventory.isError) && (
         <ReadError
@@ -226,17 +258,38 @@ function Spools({ session }: { session: number }) {
       {inventory.data?.kind === "refused" && (
         <Note icon={Disc3}>{t("workshop.spoolsUnavailable")}</Note>
       )}
-      {inventory.data?.kind === "available" &&
-        (rows.length ? (
-          // The cards' rows share the cell's height, so a short shelf fills its widget.
-          <ul className="grid h-full auto-rows-[minmax(min-content,1fr)] grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3 p-4">
-            {rows.map(({ spool, percent }) => (
-              <SpoolCard key={spool.id} spool={spool} percent={percent} />
-            ))}
-          </ul>
-        ) : (
-          <Note icon={Disc3}>{t("workshop.noSpools")}</Note>
-        ))}
+    </Panel>
+  );
+}
+
+function Shelf({ rolls, empty }: { rolls: readonly ShelfRoll[]; empty: string }) {
+  const { t } = useI18n();
+  const rows = rolls
+    .map((spool) => ({ spool, percent: spoolFillPercent(spool) }))
+    .sort((a, b) => (a.percent ?? 101) - (b.percent ?? 101))
+    .slice(0, SPOOL_LIMIT);
+  const low = rows.filter(({ percent }) => percent !== null && isLowSpool(percent)).length;
+  return (
+    <Panel
+      title={t("Spools")}
+      status={low > 0 && t("workshop.lowSpools", { value1: formatNumber(low), count: low })}
+      action={
+        <PanelLink
+          href={low > 0 ? "/materials?stock=low" : "/materials"}
+          label={t("workshop.openMaterials")}
+        />
+      }
+    >
+      {rows.length ? (
+        // The cards' rows share the cell's height, so a short shelf fills its widget.
+        <ul className="grid h-full auto-rows-[minmax(min-content,1fr)] grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3 p-4">
+          {rows.map(({ spool, percent }) => (
+            <SpoolCard key={spool.id} spool={spool} percent={percent} />
+          ))}
+        </ul>
+      ) : (
+        <Note icon={Disc3}>{empty}</Note>
+      )}
     </Panel>
   );
 }
@@ -245,7 +298,7 @@ function Spools({ session }: { session: number }) {
  * One spool as it sits on the shelf: the spool in its filament colour, its
  * name and material, then what is left. A spool running low says so in its frame.
  */
-function SpoolCard({ spool, percent }: { spool: SpoolRead; percent: number | null }) {
+function SpoolCard({ spool, percent }: { spool: ShelfRoll; percent: number | null }) {
   const { locale } = useI18n();
   const color = spoolDisplayColor(spool.color_hex, locale);
   const low = percent !== null && isLowSpool(percent);

@@ -8,6 +8,60 @@ Roadmap feedback belongs in
 [the public roadmap discussion](https://github.com/xiao-villamor/PrintStash/discussions/1).
 Issues are better for confirmed bugs or scoped implementation work.
 
+## Native spool inventory — in development
+
+New installations will start in **Materials** with local inventory. Adding
+or importing the first roll selects PrintStash as the inventory owner.
+Existing Spoolman installations keep their connection and history. Only one
+system should charge a physical print.
+
+[Implementation in progress](https://github.com/xiao-villamor/PrintStash/pull/1134)
+covers an offline filament catalog, individual rolls, profiles, saved manufacturers
+with default empty-spool weights, text, number, date and yes/no custom fields,
+weighing and history, grouped stock, QR labels, an optional USB NFC reader,
+queue reservations, live usage, measured per-roll adjustments, CSV export,
+snapshot preview and import, monitoring and authenticated spool HTTP and WebSocket routes.
+
+With Spoolman connected, **Materials → Preview migration** compares the saved
+printer feeds and active print plans with stock read directly from the server
+or a Spoolman JSON export. Direct migration reads the stock again before
+switching. A changed balance requires a new preview. The preview lists
+each planned tool and flags selections from a different inventory, missing or archived rolls,
+different filament IDs and assignments that cannot be verified. Previewing leaves the connection and printer assignments unchanged.
+Once active prints finish and stock reviews are settled, an administrator can
+[switch to local inventory](provider-support.md#switch-from-a-connected-spoolman-server)
+and transfer verified manual feeds and queued spool plans in one transaction.
+Transferred jobs stay on hold for review against local stock. The preview counts new rolls
+with a seven-byte UID in the Spoolman custom field `nfc_uid`. Operators can
+[verify the tag](../integrations/esp32-nfc/README.md#reuse-an-existing-tag)
+by scanning it before pairing. Duplicate suggestions need manual resolution.
+
+Rolls, manufacturers and local filament profiles can reuse saved field names
+and types. Profiles also supply diameter and density for new rolls. Editing a
+profile leaves existing rolls unchanged.
+Each record keeps its own value. **Materials → Manage → Custom fields** lets operators
+define fields before registering stock. Suggestions remain available while a
+definition or a saved value exists.
+
+Single-roll jobs can deduct measured usage after completion, failure or
+cancellation. A missing or inconsistent final counter leaves stock for review.
+
+Printer companions can [report measured extrusion by tool](provider-support.md#report-measured-extrusion-by-tool)
+for completed local prints. PrintStash checks the assignments and total, then
+deducts each roll’s share once. Combined totals still need operator review.
+
+The remaining goal is to support the workflows people rely on in Spoolman.
+
+- Connect printer adapters that expose measured per-tool lengths directly
+  to multi-feed accounting. Verify real feed changes on hardware.
+- Check imported tag verification with a physical ESP32 and PN532 reader.
+  Browser tests currently simulate the USB reader.
+- Support printer clients that use the Spoolman API. Verify the workflows
+  with Moonraker and OctoPrint, including reconnects and repeated reports.
+
+Track progress against [Spoolman's features](https://github.com/Donkie/Spoolman#features).
+Keep SQLite and local storage sufficient for a fresh installation.
+
 ## 0.19.0 on main
 
 0.19.0 takes G-code from your slicer, shows what a free printer can start now,
@@ -109,22 +163,10 @@ compressed and printers want plain-text G-code) — delivered in 0.7.3.
 
 ## 0.8 — Spoolman Integration (delivered in 0.8.0)
 
-Goal: track filament inventory and per-print consumption by integrating with
-[Spoolman](https://github.com/Donkie/Spoolman) rather than reimplementing it.
-
-Spoolman is mature, well-documented, self-hosted filament-inventory software with
-a clean REST API, and our homelab audience already runs it. PrintStash already
-captures real consumption per print (`PrintJob.filament_used_g`, derived from
-Moonraker via `modules/printing/filament.mm_to_grams`), so the work is to *feed* that
-inventory, not duplicate it. Spoolman becomes the source of truth for spools,
-vendors, and remaining weight; PrintStash reads it for display and writes
-consumption back.
-
-This supersedes the earlier "build our own spool inventory" plan: a parallel
-inventory would split the source of truth and ship a weaker copy of what
-Spoolman already does well. Integration stays optional and OFF by default,
-behind a master switch, with no hard dependency — consistent with the
-local-first principles below.
+Version 0.8 introduced [Spoolman](https://github.com/Donkie/Spoolman)
+as an optional external inventory. Installations that choose it keep Spoolman
+as the authority for rolls, vendors and balances. The native inventory plan
+above supersedes the earlier decision to rely exclusively on that service.
 
 Shipped in 0.8.0:
 
@@ -148,23 +190,21 @@ Shipped in 0.8.0:
 
 ### Inventory ownership
 
-[Materials](provider-support.md#find-a-spool) reads physical spools from
-Spoolman. Registration, labels, shelf moves, weighing and retirement stay
-there. The saved printer feed describes where an operator loaded material.
-A filament profile describes a reusable preset. Neither owns a balance.
-Installations without Spoolman can keep using manual feeds and local profiles.
+An installation has one editable inventory. Workshops without Spoolman can
+[track rolls locally](provider-support.md#track-spools-locally). Adding the
+first roll selects local inventory. A saved Spoolman connection keeps its
+inventory even when disabled. This avoids assigning a weight change to the
+wrong roll when two inventories use the same number.
+
+Local inventory supports manual weighing and adjustments. Printer feeds
+describe where material is loaded and filament profiles describe reusable
+settings. Neither owns a balance. Manual feeds and profiles remain available.
 
 [Queue reservations](provider-support.md#reserve-filament-for-the-queue)
-use the selected plate's estimated demand and a fresh inventory reading.
-PrintStash keeps the queue order, stock holds and accounting decisions.
-Only a separate, verified consumption action can change the balance in
-Spoolman.
-
-We are keeping one editable inventory. Before adding a standalone local
-inventory, we need evidence from operators who work without Spoolman that
-the shorter setup justifies maintaining a second implementation. A label
-can identify a spool without conveying what it weighs or which installation
-issued its number.
+and automatic print consumption still require Spoolman. Reservations use the
+selected plate's estimated demand and a fresh inventory reading. PrintStash
+keeps the queue order, stock holds and accounting decisions. Only a separate,
+verified consumption action can change the balance in Spoolman.
 
 Any future transfer would need an export with the source identity, stable
 spool references, net weight, tare, units, observation time and retirement

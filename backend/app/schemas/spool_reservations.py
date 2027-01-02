@@ -58,7 +58,7 @@ class SaveMargin(ReservationRequest):
 
 
 class VerifiedReplacementSpool(PlannedSpoolWrite):
-    spool_filament_id: int = Field(gt=0)
+    spool_filament_id: int | None = Field(gt=0)
 
 
 class ReselectHeldPlan(ReservationRequest):
@@ -67,6 +67,14 @@ class ReselectHeldPlan(ReservationRequest):
     spool_plan: list[VerifiedReplacementSpool] = Field(
         min_length=1, max_length=MAX_SPOOLS
     )
+
+    @model_validator(mode="after")
+    def require_filament_identity(self) -> "ReselectHeldPlan":
+        if not self.spool_selection_target.startswith("local-target-e") and any(
+            entry.spool_filament_id is None for entry in self.spool_plan
+        ):
+            raise ValueError("spool_selection_unverified")
+        return self
 
     def requested_plan(self) -> tuple[PlannedSpool, ...]:
         return tuple(
@@ -92,8 +100,31 @@ class RollAccountingDecision(ReservationRequest):
     resolution: SpoolConsumptionResolution
 
 
+class DeductRoll(ReservationRequest):
+    spool_id: PositiveID
+    resolution: Literal["deduct"]
+    revision: PositiveID
+    grams: Decimal = Field(gt=0, le=1_000_000, allow_inf_nan=False, decimal_places=3)
+
+
+class ToolMeasurement(ReservationRequest):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    tool_index: int = Field(ge=0)
+    spool_id: PositiveID
+    revision: PositiveID
+    length_mm: float = Field(ge=0, le=1_000_000_000, allow_inf_nan=False)
+
+
+class MeasuredTools(ReservationRequest):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    production_attempt_id: PositiveID
+    tools: list[ToolMeasurement] = Field(min_length=2, max_length=MAX_SPOOLS)
+
+
 class AttemptAccountingDecision(ReservationRequest):
-    spools: list[RollAccountingDecision] = Field(min_length=1, max_length=MAX_SPOOLS)
+    spools: list[RollAccountingDecision | DeductRoll] = Field(
+        min_length=1, max_length=MAX_SPOOLS
+    )
 
     @model_validator(mode="after")
     def _unique_spools(self) -> "AttemptAccountingDecision":
@@ -253,7 +284,17 @@ class QueueShortage(QueueIdentity):
     rolls: list[RollRead]
 
 
+class AccountingRoll(BaseModel):
+    name: str
+    remaining_g: float
+    revision: int
+
+
 class AccountingItem(BaseModel):
+    production_attempt_id: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    local_rolls: dict[int, AccountingRoll] = Field(default_factory=dict)
     attempt_id: int
     job_id: int | None
     printer_id: int | None

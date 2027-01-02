@@ -27,7 +27,7 @@ Both file columns start at `frontend/src/`. `routes/__root.tsx` mounts `RouteRoo
 | `/library/similar` | Review candidate matches | `routes/_app.library.similar.tsx` | `pages/similar-models.tsx` · `SimilarModelsPage` |
 | `/library/similar/{id}` | Compare a candidate pair | `routes/_app.library.similar_.$id.tsx` | `pages/similar-model-comparison.tsx` · `SimilarModelComparisonPage` |
 | `/login` | Sign in locally or with SSO | `routes/_app.login.tsx` | `pages/login.tsx` · `LoginPage` |
-| `/materials` | Find Spoolman inventory | `routes/_app.materials.tsx` | `pages/materials.tsx` · `MaterialsPage` |
+| `/materials` | Manage local rolls or find Spoolman inventory | `routes/_app.materials.tsx` | `pages/materials.tsx` · `MaterialsPage` |
 | `/models/{id}` | Inspect, edit, share or print a Model | `routes/_app.models.$id.tsx` | `pages/model-detail.tsx` · `ModelDetailPage` |
 | `/multipart-models/{id}` | Manage pieces and alternatives | `routes/_app.multipart-models.$id.tsx` | `pages/multipart-model-detail.tsx` · `MultipartModelDetailPage` |
 | `/printers` | Monitor fleet and queue | `routes/_app.printers.tsx` | `pages/printers.tsx` · `PrintersRoute` |
@@ -146,6 +146,11 @@ Each row starts with the visible action. For Library, Prepare print and the view
 | Config → read and save existing Moonraker files | `features/printers/config-editor.tsx` `features/printers/config-workspace.tsx` | `printer_config_files.py` | `printing/printer_config_files.py` | `printing.py` |
 | Diagnostics → check provider capabilities | `components/printer-diagnostics.tsx` `lib/printer-providers.ts` | `printers.py` | `printing/printer_provider.py` | `printing.py` |
 | Materials tab → observe or assign loaded tools and slots | `components/printer-materials.tsx` `features/printers/materials.ts` | `printers.py` | `printing/materials.py` `printing/observations.py` | `printing.py` |
+| Materials page → Preview and import from Spoolman | `features/inventory/snapshot-dialog.tsx` | `spool_inventory.py` | `printing/spool_inventory/stock.py` | `local_spools.py` |
+| Materials page → Scan NFC | `features/inventory/nfc-scan.tsx` | Web Serial | `integrations/esp32-nfc/` | Existing label reference |
+| Printer client → `/api/v1/spool` | HTTP and WebSocket | `spool_compat.py` | `printing/spool_inventory/compat.py` | Local spool movements |
+| Materials page → Spool database | `features/inventory/product-catalog.tsx` | `spool_inventory.py` | `printing/spool_inventory/catalog.py` | `printing/spool_inventory/products.csv` |
+| Materials page → register, duplicate, label, export, weigh and archive local rolls | `pages/materials.tsx` | `spool_inventory.py` | `printing/spool_inventory/stock.py` | `local_spools.py` |
 | Materials page → search spools, Settings → Spoolman connection | `pages/materials.tsx` `components/spoolman-connect-card.tsx` | `spoolman.py` | `printing/spoolman.py` `printing/spool_levels.py` | `administration.py` |
 | Printer → review consumption ownership and receipts | `components/printer-spoolman-ownership.tsx` `components/spoolman-consumption-review.tsx` | `spoolman_consumption.py` | `printing/spool_consumption.py` `printing/estimated_consumption.py` `printing/spool_receipts.py` | `spool_consumption.py` |
 | Profiles → edit filament data, printer forms → machine presets | `components/filament-profiles-card.tsx` `components/printer-profile-fields.tsx` | `filaments.py` `printer_profiles.py` | `printing/profile_edits.py` | `printing.py` |
@@ -292,6 +297,9 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 - **Prepare print → filaments beside slots** — [loadedFilament](frontend/src/features/printers/loaded-filament.ts) decides what the chosen printer's slots say about each filament. `FilamentNeeds` lists them and `PrinterRecordedSlots` shows the slots. `print-filaments.spec.ts` follows a spool loaded while the dialog is open. Start with [flags a material loaded in another color](frontend/src/features/printers/__tests__/loaded-filament.test.ts).
 - **HTTP** — [test_send_records_printer_file_inventory](backend/tests/integration/api/v1/printers/test_send.py) checks job state and remote filename with a simulated provider. [Trashed Revisions](backend/tests/integration/api/v1/printers/test_providers.py) must return the same 404 as missing files before printer I/O. [MCP enqueue](backend/tests/e2e/test_remote_mcp.py) uses the queue and checks the same rejection separately.
 - **Printer materials → version check** — [replace_manual_state](backend/app/modules/printing/materials.py) accepts the same instant expressed in another time zone. Start with [test_accepts_returned_version_in_equivalent_timezones](backend/tests/integration/api/v1/printers/test_materials.py).
+- **Queue → measured local filament** — [charge_measured_run](backend/app/modules/printing/spool_inventory/ledger.py) settles single-roll commitments. Start with [test_terminal_replay_preserves_measured_balance](backend/tests/integration/modules/printing/spool_inventory/test_ledger.py).
+- **Record result → deduct local filament** — [stage_print_usage](backend/app/modules/printing/spool_inventory/stock.py) saves usage with the manual print. Start with [test_charges_one_recorded_print](backend/tests/integration/api/v1/models/test_local_print_usage.py).
+- **Materials → weigh a local roll** — [weigh](backend/app/modules/printing/spool_inventory/stock.py) records the balance and movement together. Start with [test_records_the_balance_with_its_movement](backend/tests/integration/api/v1/test_spool_inventory.py).
 - **Materials → version conflict** — [replace_manual_state](backend/app/modules/printing/materials.py) rejects an outdated edit without changing the saved state. Start with [test_rejects_different_instant_without_writing](backend/tests/integration/api/v1/printers/test_materials.py).
 - **Printer dashboard → active jobs** — [farm_dashboard](backend/app/api/v1/printers.py) counts live jobs on visible printers. Start with [test_counts_only_visible_active_jobs_without_loading_history](backend/tests/integration/api/v1/printers/test_status.py).
 - **Fleet → maintenance count** — [active_maintenance_ids](backend/app/modules/printing/maintenance_windows.py) identifies printers with an active window for both routing and the fleet board. Start with [test_counts_only_displayed_printers_under_maintenance](backend/tests/integration/modules/printing/test_fleet_summary.py).
@@ -520,6 +528,7 @@ All paths in this section start at `frontend/`.
 | `similarity.py` | `GET /similarity/status` | `similarity_status` |
 | `slicer_profiles.py` | `GET /slicer-profiles` | `list_slicer_profiles` |
 | `source_archives.py` | `GET /source-archives` | `list_source_archives` |
+| `spool_inventory.py` | `GET /inventory` | `read_inventory` |
 | `spool_reservations.py` | `POST /spoolman/reservations/preview` | `preview` |
 | `spoolman.py` | `GET /spoolman` | `get_status` |
 | `spoolman_consumption.py` | `GET /spoolman/consumption-receipts` | `list_receipts` |

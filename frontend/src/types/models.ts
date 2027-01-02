@@ -1,3 +1,4 @@
+import type { CustomFields } from "./inventory";
 import type { FailureCategory, PrintOutcomeFields } from "./print-outcomes";
 import type { JobProductionCost, PrinterExpenses } from "./production-costing";
 import type { LeftOutPieces } from "./multipart-exports";
@@ -586,6 +587,7 @@ export interface ModelUpdate {
 }
 
 export interface ManualPrintJobCreate {
+  local_usage?: { spool_id: number; revision: number; label_ref: string; grams: number };
   printer_id?: number | null;
   printer_name?: string | null;
   file_id: number;
@@ -1363,6 +1365,7 @@ export interface CollectionPermissionUpdate {
 }
 
 export interface FilamentProfileRead extends EditingBase {
+  custom_fields?: CustomFields | null;
   id: number;
   name: string;
   material_type: string | null;
@@ -1378,6 +1381,9 @@ export interface FilamentProfileRead extends EditingBase {
 }
 
 export interface FilamentProfileCreate {
+  diameter_mm?: number | null;
+  density_g_cm3?: number | null;
+  custom_fields?: CustomFields | null;
   name: string;
   material_type?: string | null;
   material_brand?: string | null;
@@ -1386,6 +1392,9 @@ export interface FilamentProfileCreate {
 }
 
 export interface FilamentProfileUpdate {
+  diameter_mm?: number | null;
+  density_g_cm3?: number | null;
+  custom_fields?: CustomFields | null;
   name?: string;
   material_type?: string | null;
   material_brand?: string | null;

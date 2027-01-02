@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.db.models import FilamentProfile, FileType, Metadata
+from app.db.stored_ids import stored_id
 from tests.factories import build_file, build_model
 from tests.integration.conftest import UserHeaders
 
@@ -97,7 +98,8 @@ class TestListFilamentProfiles:
         )
         db_session.add(
             Metadata(
-                file_id=gcode.id, material_type="PLA", filament_name="Prusament PLA"
+                file_id=stored_id(gcode),
+                material_type="PLA",
             )
         )
         db_session.commit()
@@ -184,6 +186,45 @@ class TestCreateFilamentProfile:
 
 
 class TestUpdateFilamentProfile:
+    def test_material_properties_survive_an_unrelated_edit(
+        self, client: TestClient, auth_headers
+    ):
+        fields = {"extra": {"Dry": "false"}, "extra_types": {"Dry": "boolean"}}
+        created = _create(
+            client,
+            auth_headers,
+            diameter_mm=1.75,
+            density_g_cm3=1.24,
+            custom_fields=fields,
+        )
+        assert created.status_code == 201, created.text
+        path = f"/api/v1/filament-profiles/{created.json()['id']}"
+        for invalid in [
+            {"diameter_mm": 0},
+            {"density_g_cm3": 31},
+            {"custom_fields": {**fields, "extra": {"Dry": "maybe"}}},
+        ]:
+            assert (
+                client.patch(path, headers=auth_headers, json=invalid).status_code
+                == 422
+            )
+        saved = client.patch(
+            path, headers=auth_headers, json={"notes": "Check before use"}
+        ).json()
+        assert saved["custom_fields"] == fields
+        assert saved["density_g_cm3"] == 1.24
+        assert saved["diameter_mm"] == 1.75
+        cleared = client.patch(
+            path,
+            headers=auth_headers,
+            json={"custom_fields": None, "diameter_mm": None, "density_g_cm3": None},
+        )
+        assert cleared.status_code == 200
+        [profile] = client.get("/api/v1/filament-profiles", headers=auth_headers).json()
+        assert profile.get("custom_fields") is None
+        assert profile["diameter_mm"] is None
+        assert profile["density_g_cm3"] is None
+
     def test_edits_the_named_fields(
         self, client: TestClient, auth_headers: dict[str, str], make_profile
     ) -> None:
@@ -296,7 +337,10 @@ class TestUpdateFilamentProfile:
         )
 
         db_session.expire_all()
-        assert db_session.get(FilamentProfile, spoolman_profile.id).cost_per_kg is None
+        assert (
+            db_session.get_one(FilamentProfile, stored_id(spoolman_profile)).cost_per_kg
+            is None
+        )
 
     def test_reports_an_unknown_preset_as_not_found(
         self, client: TestClient, auth_headers: dict[str, str]

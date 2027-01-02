@@ -14,6 +14,7 @@ from sqlmodel import Session, col, select
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
+    LocalSpool,
     SpoolReservationFence,
     SpoolReservationSettings,
     SystemConfig,
@@ -23,6 +24,7 @@ from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
 from app.modules.printing import spoolman, spoolman_editing
+from app.modules.printing.spool_inventory import source as inventory_source
 from app.schemas.editing import EditingBase
 
 from .types import ObservedSpool, StockActor, StockObservation
@@ -97,11 +99,7 @@ def require_actor(session: Session, actor: StockActor, *, lock: bool = False) ->
 
 def connection(session: Session, target: str) -> tuple[EditingBase, SystemConfig]:
     edit, config = spoolman_editing.read(session)
-    if (
-        config is None
-        or not config.spoolman_enabled
-        or target != spoolman_editing.inventory_target(edit, config)
-    ):
+    if config is None or target != inventory_source.stock_target(edit, config):
         raise OperationError(
             "spool_selection_target_changed", kind=ErrorKind.PRECONDITION_FAILED
         )
@@ -144,29 +142,70 @@ def _spool(raw: dict[str, Any]) -> ObservedSpool:
     )
 
 
+def _local_spools(session: Session) -> dict[int, ObservedSpool]:
+    return {
+        roll.id: ObservedSpool(
+            roll.id,
+            None,
+            normalize_material(roll.material),
+            normalize_color(roll.color_hex),
+            roll.name,
+            roll.location,
+            Decimal(roll.remaining_mg) / 1000,
+        )
+        for roll in session.exec(
+            select(LocalSpool)
+            .where(col(LocalSpool.archived).is_(False))
+            .execution_options(populate_existing=True)
+        )
+        if roll.id is not None
+    }
+
+
+def _digest(spools: dict[int, ObservedSpool]) -> str:
+    serialized = json.dumps(
+        [astuple(spools[key]) for key in sorted(spools)], default=str
+    ).encode()
+    return hashlib.sha256(serialized).hexdigest()
+
+
 async def observe(actor: StockActor, selection_target: str) -> StockObservation:
     factory = get_session_factory()
     with factory.session() as session:
         lock_stock(session)
         require_actor(session, actor, lock=True)
         edit, config = connection(session, selection_target)
+        row = settings_row(session, mutable=True)
+        row.clock += 1
+        ticket = row.clock
+        if config.local_inventory_enabled:
+            started = utcnow()
+            spools = _local_spools(session)
+            row.observation_digest = _digest(spools)
+            row.last_observation = ticket
+            result = StockObservation(
+                selection_target,
+                actor,
+                edit.edit_version,
+                ticket,
+                started,
+                started + _MAX_AGE,
+                spools,
+                row.observation_digest,
+            )
+            session.commit()
+            return result
         assert config.spoolman_base_url
         client = spoolman.SpoolmanClient(
             config.spoolman_base_url, config.spoolman_api_key
         )
-        row = settings_row(session, mutable=True)
-        row.clock += 1
-        ticket = row.clock
         session.add(row)
         session.commit()
     started = utcnow()
     try:
         raw = await client.list_spools()
         spools = {item["id"]: _spool(item) for item in raw}
-        serialized = json.dumps(
-            [astuple(spools[key]) for key in sorted(spools)], default=str
-        ).encode()
-        digest = hashlib.sha256(serialized).hexdigest()
+        digest = _digest(spools)
     except spoolman.SpoolmanError:
         started = None
         spools = {}
@@ -204,6 +243,10 @@ def require_observation(
         raise OperationError("spoolman_permission_denied", kind=ErrorKind.FORBIDDEN)
     if edit.edit_version != observation.settings_version:
         raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
+    if inventory_source.is_local_target(
+        observation.selection_target
+    ) and observation.spools != _local_spools(session):
+        raise OperationError("stock_selection_changed", kind=ErrorKind.CONFLICT)
     return settings_row(session)
 
 

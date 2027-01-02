@@ -64,6 +64,7 @@ from tests.factories.protocols import (
     MakeIngestionScratchWindow,
     MakeIngestRequest,
     MakeJob,
+    MakeLocalSpool,
     MakeMeshContinuation,
     MakeMetadata,
     MakeModel,
@@ -359,6 +360,12 @@ def make_print_photo(db_session: Session) -> MakePrintPhoto:
 def make_revision_project(db_session: Session) -> MakeRevisionProject:
     """The record of a Revision's slicer project, without its bytes."""
     return _bound(factories.build_revision_project, db_session)
+
+
+@pytest.fixture
+def make_local_spool(db_session: Session) -> MakeLocalSpool:
+    """A roll PrintStash keeps itself, with its opening balance."""
+    return _bound(factories.build_local_spool, db_session)
 
 
 @pytest.fixture
@@ -681,6 +688,7 @@ __all__ = [
     "GrantCameraRole",
     "MakePrintJob",
     "MakePrintPhoto",
+    "MakeLocalSpool",
     "MakePrintReview",
     "MakeFailureAlert",
     "MakeFailureDetector",

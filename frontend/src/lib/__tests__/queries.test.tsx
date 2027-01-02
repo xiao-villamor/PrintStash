@@ -81,6 +81,19 @@ describe("currentPickerStock", () => {
     expect(currentPickerStock(client)).toEqual([]);
   });
 
+  it("rejects local selections from before a restore", () => {
+    const client = new QueryClient();
+    const settings = aSpoolmanStatus({ enabled: false, local_inventory: true, base_url: null });
+    const local = [
+      aSpool({ filament_id: null, selection_target: `local-target-e${settings.edit_epoch}` }),
+    ];
+    client.setQueryData(queryKeys.spoolmanStatus, settings);
+    client.setQueryData(queryKeys.spools, local);
+    expect(currentPickerStock(client)).toEqual(local);
+    client.setQueryData(queryKeys.spoolmanStatus, { ...settings, edit_epoch: "b".repeat(32) });
+    expect(currentPickerStock(client)).toBeUndefined();
+  });
+
   it("expires stock at the deadline without an observer", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {

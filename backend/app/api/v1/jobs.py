@@ -195,7 +195,7 @@ def _permitted_channels(
         events.ANALYTICS_INSIGHTS_CHANNEL,
     }
     if user.is_superuser:
-        named |= {"work:admin", events.ANALYTICS_CHANNEL}
+        named |= {"work:admin", events.ANALYTICS_CHANNEL, events.INVENTORY_CHANNEL}
     permitted = named.intersection(channels)
     ids = {channel: _channel_id(channel, "telemetry:printer:") for channel in channels}
     if any(printer_id is not None for printer_id in ids.values()):

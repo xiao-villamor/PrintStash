@@ -171,6 +171,29 @@ export function aSpool(
   };
 }
 
+/** One roll kept by PrintStash itself, on a 200 g spool. */
+export function aLocalSpool(
+  override: Partial<import("@/types/inventory").Spool> = {},
+): import("@/types/inventory").Spool {
+  return {
+    remaining_m: null,
+    specifications: null,
+    label_ref: "a17d02d312984fc9ab229d61d47a091c",
+    id: 7,
+    revision: 1,
+    name: "Ocean PLA",
+    material: "PLA",
+    color_hex: "0000FF",
+    vendor: "Prusament",
+    location: "Shelf A",
+    tare_g: 200,
+    initial_g: 1000,
+    remaining_g: 1000,
+    archived: false,
+    ...override,
+  };
+}
+
 /** A reachable Moonraker printer the caller may fully operate. */
 
 export function aPrinter(override?: Partial<PrinterRead>): PrinterRead {

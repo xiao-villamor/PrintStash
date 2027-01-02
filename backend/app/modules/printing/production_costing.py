@@ -23,6 +23,7 @@ from app.modules.printing.costing import (
 )
 from app.modules.printing.expenses import budgets
 from app.modules.printing.print_durations import elapsed_seconds
+from app.modules.printing.spool_inventory import specifications
 from app.schemas.production_costing import (
     BudgetPieceCosts,
     JobCostRates,
@@ -160,9 +161,11 @@ def job_cost_snapshot(
     machine_rates = _machine_rates(expenses)
     hourly = sum(machine_rates)
     metadata = job_metadata(session, job, file)
-    rate = filament_rate_for_job(
-        cost_profiles(session), metadata, job.spool_filament_id
-    )
+    rate = specifications.price_per_kg(specifications.selected_roll(session, job))
+    if rate is None:
+        rate = filament_rate_for_job(
+            cost_profiles(session), metadata, job.spool_filament_id
+        )
     weight = metadata.filament_weight_g if metadata is not None else None
     if (
         rate is None

@@ -278,6 +278,7 @@ class MockState:
             number: {
                 "id": number,
                 "registered": "2024-01-01T00:00:00Z",
+                "initial_weight": grams,
                 "remaining_weight": grams,
                 "used_weight": 0.0,
                 "remaining_length": 330000.0,

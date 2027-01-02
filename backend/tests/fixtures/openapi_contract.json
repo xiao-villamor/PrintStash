@@ -37,6 +37,13 @@
             ],
             "title": "Job Id"
           },
+          "local_rolls": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AccountingRoll"
+            },
+            "title": "Local Rolls",
+            "type": "object"
+          },
           "plate_index": {
             "anyOf": [
               {
@@ -70,6 +77,17 @@
             ],
             "title": "Printer Name"
           },
+          "production_attempt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Production Attempt Id"
+          },
           "receipt_id": {
             "anyOf": [
               {
@@ -102,6 +120,29 @@
           "etag"
         ],
         "title": "AccountingItem",
+        "type": "object"
+      },
+      "AccountingRoll": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "remaining_g": {
+            "title": "Remaining G",
+            "type": "number"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "remaining_g",
+          "revision"
+        ],
+        "title": "AccountingRoll",
         "type": "object"
       },
       "ActionEvidence": {
@@ -1866,7 +1907,14 @@
         "properties": {
           "spools": {
             "items": {
-              "$ref": "#/components/schemas/RollAccountingDecision"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RollAccountingDecision"
+                },
+                {
+                  "$ref": "#/components/schemas/DeductRoll"
+                }
+              ]
             },
             "maxItems": 64,
             "minItems": 1,
@@ -8498,6 +8546,27 @@
         "title": "CatalogInsight",
         "type": "object"
       },
+      "CatalogPage": {
+        "properties": {
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogProduct"
+            },
+            "title": "Products",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "products"
+        ],
+        "title": "CatalogPage",
+        "type": "object"
+      },
       "CatalogPanel": {
         "additionalProperties": false,
         "description": "Any other catalog metric, read with the filters that metric supports.",
@@ -8577,6 +8646,148 @@
           "metric"
         ],
         "title": "CatalogPanel",
+        "type": "object"
+      },
+      "CatalogProduct": {
+        "properties": {
+          "bed_temp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bed Temp"
+          },
+          "colors": {
+            "items": {
+              "pattern": "^[0-9A-F]{6}([0-9A-F]{2})?$",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Colors",
+            "type": "array"
+          },
+          "density_g_cm3": {
+            "maximum": 30.0,
+            "minimum": 0.01,
+            "title": "Density G Cm3",
+            "type": "number"
+          },
+          "diameter_mm": {
+            "maximum": 10.0,
+            "minimum": 0.1,
+            "title": "Diameter Mm",
+            "type": "number"
+          },
+          "extruder_temp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extruder Temp"
+          },
+          "finish": {
+            "anyOf": [
+              {
+                "enum": [
+                  "glossy",
+                  "matte"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish"
+          },
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Id",
+            "type": "string"
+          },
+          "initial_g": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Initial G",
+            "type": "number"
+          },
+          "material": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Material",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "spool_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "plastic",
+                  "cardboard",
+                  "metal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Type"
+          },
+          "tare_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tare G"
+          },
+          "vendor": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Vendor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "vendor",
+          "material",
+          "name",
+          "diameter_mm",
+          "density_g_cm3",
+          "initial_g",
+          "tare_g",
+          "colors",
+          "spool_type",
+          "extruder_temp",
+          "bed_temp",
+          "finish"
+        ],
+        "title": "CatalogProduct",
         "type": "object"
       },
       "ChannelCreate": {
@@ -10495,6 +10706,21 @@
         "title": "ConfirmMaintenance",
         "type": "object"
       },
+      "ConnectedSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "preview": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Preview",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview"
+        ],
+        "title": "ConnectedSwitch",
+        "type": "object"
+      },
       "ConnectionCreate": {
         "additionalProperties": false,
         "properties": {
@@ -11394,6 +11620,53 @@
         "title": "CultsConnectRequest",
         "type": "object"
       },
+      "CustomFieldType": {
+        "enum": [
+          "number",
+          "date",
+          "boolean"
+        ],
+        "title": "CustomFieldType",
+        "type": "string"
+      },
+      "CustomFields": {
+        "additionalProperties": false,
+        "properties": {
+          "extra": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[^\\x00-\\x1f\\x7f]+$": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Extra",
+            "type": "object"
+          },
+          "extra_types": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[^\\x00-\\x1f\\x7f]+$": {
+                "$ref": "#/components/schemas/CustomFieldType"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Extra Types",
+            "type": "object"
+          }
+        },
+        "title": "CustomFields",
+        "type": "object"
+      },
       "DashboardCreate": {
         "additionalProperties": false,
         "properties": {
@@ -11991,6 +12264,43 @@
           "action"
         ],
         "title": "DecisionRequest",
+        "type": "object"
+      },
+      "DeductRoll": {
+        "additionalProperties": false,
+        "properties": {
+          "grams": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Grams"
+          },
+          "resolution": {
+            "const": "deduct",
+            "title": "Resolution",
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/PositiveID"
+          },
+          "spool_id": {
+            "$ref": "#/components/schemas/PositiveID"
+          }
+        },
+        "required": [
+          "spool_id",
+          "resolution",
+          "revision",
+          "grams"
+        ],
+        "title": "DeductRoll",
         "type": "object"
       },
       "DefinitionRead": {
@@ -16240,6 +16550,41 @@
         "title": "FeedAssignmentRead",
         "type": "object"
       },
+      "FeedComparison": {
+        "properties": {
+          "printer": {
+            "title": "Printer",
+            "type": "string"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "missing",
+              "archived",
+              "mismatch",
+              "unverified",
+              "matched"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "printer",
+          "slot",
+          "spool_id",
+          "status"
+        ],
+        "title": "FeedComparison",
+        "type": "object"
+      },
       "FeedHoldReason": {
         "enum": [
           "feed_assignment_required",
@@ -16311,6 +16656,54 @@
         ],
         "title": "FidelityStatus",
         "type": "string"
+      },
+      "FieldDefinitionCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/InventoryFieldKind"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "FieldDefinitionCreate",
+        "type": "object"
+      },
+      "FieldDefinitionRead": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InventoryFieldKind"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "id"
+        ],
+        "title": "FieldDefinitionRead",
+        "type": "object"
       },
       "FigurePanel": {
         "additionalProperties": false,
@@ -16385,6 +16778,150 @@
         "title": "FigurePanel",
         "type": "object"
       },
+      "Filament": {
+        "properties": {
+          "color_hex": {
+            "anyOf": [
+              {
+                "pattern": "^[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Hex"
+          },
+          "density": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Density"
+          },
+          "diameter": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "material": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Material",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "spool_weight": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Weight"
+          },
+          "vendor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Vendor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight"
+          }
+        },
+        "required": [
+          "material"
+        ],
+        "title": "Filament",
+        "type": "object"
+      },
       "FilamentProfileCreate": {
         "additionalProperties": false,
         "properties": {
@@ -16399,6 +16936,42 @@
               }
             ],
             "title": "Cost Per Kg"
+          },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "density_g_cm3": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 0.01,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Density G Cm3"
+          },
+          "diameter_mm": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter Mm"
           },
           "material_brand": {
             "anyOf": [
@@ -16467,6 +17040,16 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "density_g_cm3": {
             "anyOf": [
@@ -16593,6 +17176,42 @@
               }
             ],
             "title": "Cost Per Kg"
+          },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "density_g_cm3": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 0.01,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Density G Cm3"
+          },
+          "diameter_mm": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter Mm"
           },
           "material_brand": {
             "anyOf": [
@@ -19348,6 +19967,104 @@
         "title": "ImageCover",
         "type": "object"
       },
+      "ImportPreview": {
+        "properties": {
+          "active_grams": {
+            "title": "Active Grams",
+            "type": "number"
+          },
+          "archived": {
+            "title": "Archived",
+            "type": "integer"
+          },
+          "conflicts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "feeds": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FeedComparison"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feeds"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "prints": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PrintComparison"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prints"
+          },
+          "switch_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Token"
+          },
+          "tag_hints": {
+            "default": 0,
+            "title": "Tag Hints",
+            "type": "integer"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "new",
+          "archived",
+          "active_grams",
+          "unchanged",
+          "conflicts"
+        ],
+        "title": "ImportPreview",
+        "type": "object"
+      },
+      "ImportReceipt": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "unchanged"
+        ],
+        "title": "ImportReceipt",
+        "type": "object"
+      },
       "ImportedPrintJobRead": {
         "properties": {
           "end_time": {
@@ -20377,6 +21094,16 @@
         "title": "InventoryBucket",
         "type": "object"
       },
+      "InventoryFieldKind": {
+        "enum": [
+          "text",
+          "number",
+          "date",
+          "boolean"
+        ],
+        "title": "InventoryFieldKind",
+        "type": "string"
+      },
       "InventoryLocation": {
         "description": "Where bytes live: the vault itself, or one library source read in place.",
         "properties": {
@@ -20443,6 +21170,41 @@
         "title": "InventoryLocation",
         "type": "object"
       },
+      "InventoryRead": {
+        "properties": {
+          "field_definitions": {
+            "items": {
+              "$ref": "#/components/schemas/FieldDefinitionRead"
+            },
+            "title": "Field Definitions",
+            "type": "array"
+          },
+          "manufacturers": {
+            "items": {
+              "$ref": "#/components/schemas/ManufacturerRead"
+            },
+            "title": "Manufacturers",
+            "type": "array"
+          },
+          "source": {
+            "$ref": "#/components/schemas/InventorySource"
+          },
+          "spools": {
+            "description": "Rolls kept by PrintStash, archived ones included. Empty while Spoolman is the source: its rolls are read from /spoolman/spools.",
+            "items": {
+              "$ref": "#/components/schemas/LocalSpoolRead"
+            },
+            "title": "Spools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "spools"
+        ],
+        "title": "InventoryRead",
+        "type": "object"
+      },
       "InventoryReport": {
         "properties": {
           "forecast": {
@@ -20468,6 +21230,34 @@
           "forecast"
         ],
         "title": "InventoryReport",
+        "type": "object"
+      },
+      "InventorySource": {
+        "enum": [
+          "local",
+          "unconfigured",
+          "spoolman"
+        ],
+        "title": "InventorySource",
+        "type": "string"
+      },
+      "InventorySwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "preview": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Preview",
+            "type": "string"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/SpoolmanSnapshot"
+          }
+        },
+        "required": [
+          "preview",
+          "snapshot"
+        ],
+        "title": "InventorySwitch",
         "type": "object"
       },
       "IssuedAllocation": {
@@ -21401,6 +22191,22 @@
         "title": "LegacyUnassessedVolumeRead",
         "type": "object"
       },
+      "LengthUse": {
+        "additionalProperties": false,
+        "properties": {
+          "use_length": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000000.0,
+            "title": "Use Length",
+            "type": "number"
+          }
+        },
+        "required": [
+          "use_length"
+        ],
+        "title": "LengthUse",
+        "type": "object"
+      },
       "LibraryCountsRead": {
         "description": "Model and file totals for a dashboard, scoped to the caller's model access.",
         "properties": {
@@ -22065,6 +22871,202 @@
           "fifteen"
         ],
         "title": "LoadAverage",
+        "type": "object"
+      },
+      "LocalPrintUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "grams": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Grams"
+          },
+          "label_ref": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Label Ref",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "spool_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Spool Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "spool_id",
+          "revision",
+          "label_ref",
+          "grams"
+        ],
+        "title": "LocalPrintUsage",
+        "type": "object"
+      },
+      "LocalSpoolRead": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "color_hex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Hex"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "in_progress_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Progress G"
+          },
+          "initial_g": {
+            "title": "Initial G",
+            "type": "number"
+          },
+          "label_ref": {
+            "title": "Label Ref",
+            "type": "string"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "material": {
+            "title": "Material",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "nfc_uid": {
+            "anyOf": [
+              {
+                "pattern": "^[a-fA-F0-9]{14}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nfc Uid"
+          },
+          "pending_nfc_uid": {
+            "anyOf": [
+              {
+                "pattern": "^[a-fA-F0-9]{14}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Nfc Uid"
+          },
+          "remaining_g": {
+            "title": "Remaining G",
+            "type": "number"
+          },
+          "remaining_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining M"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "specifications": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSpecifications"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tare_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tare G"
+          },
+          "vendor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor"
+          }
+        },
+        "required": [
+          "label_ref",
+          "id",
+          "revision",
+          "name",
+          "material",
+          "color_hex",
+          "vendor",
+          "remaining_m",
+          "location",
+          "tare_g",
+          "initial_g",
+          "remaining_g",
+          "archived"
+        ],
+        "title": "LocalSpoolRead",
         "type": "object"
       },
       "LoginRequest": {
@@ -24755,6 +25757,16 @@
             ],
             "title": "Finished At"
           },
+          "local_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalPrintUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "printer_id": {
             "anyOf": [
               {
@@ -24858,6 +25870,190 @@
           "file_id"
         ],
         "title": "ManualPrintJobCreate",
+        "type": "object"
+      },
+      "ManufacturerCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "tare_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tare G"
+          }
+        },
+        "required": [
+          "name",
+          "tare_g",
+          "notes"
+        ],
+        "title": "ManufacturerCreate",
+        "type": "object"
+      },
+      "ManufacturerRead": {
+        "properties": {
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "tare_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tare G"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "name",
+          "tare_g",
+          "notes"
+        ],
+        "title": "ManufacturerRead",
+        "type": "object"
+      },
+      "ManufacturerUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "tare_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tare G"
+          }
+        },
+        "required": [
+          "name",
+          "tare_g",
+          "notes",
+          "revision"
+        ],
+        "title": "ManufacturerUpdate",
         "type": "object"
       },
       "ManufacturingTotals": {
@@ -25612,6 +26808,29 @@
           "address"
         ],
         "title": "McpAccessRead",
+        "type": "object"
+      },
+      "MeasuredTools": {
+        "additionalProperties": false,
+        "properties": {
+          "production_attempt_id": {
+            "$ref": "#/components/schemas/PositiveID"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolMeasurement"
+            },
+            "maxItems": 64,
+            "minItems": 2,
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "production_attempt_id",
+          "tools"
+        ],
+        "title": "MeasuredTools",
         "type": "object"
       },
       "MeasuredVolumeRead": {
@@ -33808,6 +35027,56 @@
           "updated_at"
         ],
         "title": "PrintBatchRead",
+        "type": "object"
+      },
+      "PrintComparison": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "integer"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "missing",
+                  "archived",
+                  "mismatch",
+                  "unverified",
+                  "matched"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "other_inventory",
+                "type": "string"
+              }
+            ],
+            "title": "Status"
+          },
+          "tool_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Index"
+          }
+        },
+        "required": [
+          "job_id",
+          "tool_index",
+          "spool_id",
+          "status"
+        ],
+        "title": "PrintComparison",
         "type": "object"
       },
       "PrintCountsRead": {
@@ -49134,6 +50403,171 @@
         "title": "SnapshotRequest",
         "type": "object"
       },
+      "SnapshotRow": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "extra": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[^\\x00-\\x1f\\x7f]+$": {
+                "maxLength": 1202,
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Extra",
+            "type": "object"
+          },
+          "filament": {
+            "$ref": "#/components/schemas/Filament"
+          },
+          "first_used": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Used"
+          },
+          "id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Id",
+            "type": "integer"
+          },
+          "initial_weight": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Weight"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "lot_nr": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Nr"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "remaining_weight": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Weight"
+          },
+          "spool_weight": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Weight"
+          },
+          "used_weight": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Weight"
+          }
+        },
+        "required": [
+          "id",
+          "filament",
+          "archived"
+        ],
+        "title": "SnapshotRow",
+        "type": "object"
+      },
       "SnapshotState": {
         "enum": [
           "queued",
@@ -49600,6 +51034,284 @@
         "title": "SpoolConsumptionSpool",
         "type": "object"
       },
+      "SpoolCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "color_hex": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Hex"
+          },
+          "initial_g": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Initial G"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "material": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Material",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "operation_id": {
+            "format": "uuid",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "remaining_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Remaining G"
+          },
+          "specifications": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSpecifications"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tare_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tare G"
+          },
+          "vendor": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor"
+          }
+        },
+        "required": [
+          "operation_id",
+          "name",
+          "material",
+          "initial_g",
+          "remaining_g"
+        ],
+        "title": "SpoolCreate",
+        "type": "object"
+      },
+      "SpoolFilament": {
+        "properties": {
+          "color_hex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Hex"
+          },
+          "density": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Density"
+          },
+          "diameter": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "material": {
+            "title": "Material",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "registered": {
+            "format": "date-time",
+            "title": "Registered",
+            "type": "string"
+          },
+          "spool_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Weight"
+          },
+          "vendor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolVendor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "registered",
+          "name",
+          "material",
+          "vendor",
+          "color_hex",
+          "diameter",
+          "density",
+          "weight",
+          "spool_weight",
+          "external_id"
+        ],
+        "title": "SpoolFilament",
+        "type": "object"
+      },
+      "SpoolMovementKind": {
+        "enum": [
+          "opening",
+          "gross",
+          "net",
+          "adjust"
+        ],
+        "title": "SpoolMovementKind",
+        "type": "string"
+      },
+      "SpoolMovementRead": {
+        "properties": {
+          "balance_g": {
+            "title": "Balance G",
+            "type": "number"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "delta_g": {
+            "title": "Delta G",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SpoolMovementKind"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "delta_g",
+          "balance_g",
+          "reason",
+          "created_at"
+        ],
+        "title": "SpoolMovementRead",
+        "type": "object"
+      },
       "SpoolOwnershipRead": {
         "properties": {
           "active_spool_id": {
@@ -49813,8 +51525,143 @@
         "title": "SpoolRead",
         "type": "object"
       },
+      "SpoolRecord": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "extra": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Extra",
+            "type": "object"
+          },
+          "filament": {
+            "$ref": "#/components/schemas/SpoolFilament"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "initial_weight": {
+            "title": "Initial Weight",
+            "type": "number"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "lot_nr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Nr"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "registered": {
+            "format": "date-time",
+            "title": "Registered",
+            "type": "string"
+          },
+          "remaining_length": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Length"
+          },
+          "remaining_weight": {
+            "title": "Remaining Weight",
+            "type": "number"
+          },
+          "spool_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Weight"
+          },
+          "used_length": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Length"
+          },
+          "used_weight": {
+            "title": "Used Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "registered",
+          "filament",
+          "initial_weight",
+          "spool_weight",
+          "remaining_weight",
+          "used_weight",
+          "remaining_length",
+          "used_length",
+          "archived",
+          "location",
+          "price",
+          "lot_nr",
+          "comment",
+          "extra"
+        ],
+        "title": "SpoolRecord",
+        "type": "object"
+      },
       "SpoolSelectionTarget": {
-        "pattern": "^spoolman-target-e[0-9a-f]{32}-v[1-9][0-9]{0,18}$",
+        "pattern": "^(?:spoolman-target-e[0-9a-f]{32}-v[1-9][0-9]{0,18}|local-target-e[0-9a-f]{32})$",
         "type": "string"
       },
       "SpoolShortageEvidence": {
@@ -49855,6 +51702,350 @@
         "title": "SpoolShortageEvidence",
         "type": "object"
       },
+      "SpoolSpecifications": {
+        "additionalProperties": false,
+        "description": "Keep the original property order for previously recorded opening requests.",
+        "properties": {
+          "density_g_cm3": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 0.01,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Density G Cm3"
+          },
+          "diameter_mm": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter Mm"
+          },
+          "extra": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[^\\x00-\\x1f\\x7f]+$": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Extra",
+            "type": "object"
+          },
+          "extra_types": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[^\\x00-\\x1f\\x7f]+$": {
+                "$ref": "#/components/schemas/CustomFieldType"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Extra Types",
+            "type": "object"
+          },
+          "lot": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "opened_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opened On"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
+          },
+          "purchased_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchased On"
+          }
+        },
+        "title": "SpoolSpecifications",
+        "type": "object"
+      },
+      "SpoolUpdate": {
+        "additionalProperties": false,
+        "description": "Only the sent fields change. Weight changes go through a weighing.",
+        "properties": {
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
+          "color_hex": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Hex"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "nfc_uid": {
+            "anyOf": [
+              {
+                "pattern": "^[a-fA-F0-9]{14}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nfc Uid"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "specifications": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSpecifications"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tare_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tare G"
+          },
+          "vendor": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "SpoolUpdate",
+        "type": "object"
+      },
+      "SpoolVendor": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SpoolVendor",
+        "type": "object"
+      },
+      "SpoolWeigh": {
+        "additionalProperties": false,
+        "properties": {
+          "grams": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Scale reading for gross, filament alone for net, signed change for adjust.",
+            "title": "Grams"
+          },
+          "kind": {
+            "enum": [
+              "gross",
+              "net",
+              "adjust"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "operation_id": {
+            "format": "uuid",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "operation_id",
+          "kind",
+          "grams",
+          "reason"
+        ],
+        "title": "SpoolWeigh",
+        "type": "object"
+      },
       "SpoolmanFailure": {
         "description": "Why a Spoolman request failed: a closed set the API and UI can branch on.",
         "enum": [
@@ -49868,6 +52059,15 @@
         ],
         "title": "SpoolmanFailure",
         "type": "string"
+      },
+      "SpoolmanSnapshot": {
+        "items": {
+          "$ref": "#/components/schemas/SnapshotRow"
+        },
+        "maxItems": 1000,
+        "minItems": 1,
+        "title": "SpoolmanSnapshot",
+        "type": "array"
       },
       "SpoolmanStatus": {
         "properties": {
@@ -49927,6 +52127,11 @@
               }
             ],
             "title": "Http Status"
+          },
+          "local_inventory": {
+            "default": false,
+            "title": "Local Inventory",
+            "type": "boolean"
           },
           "native_hook_detected": {
             "default": false,
@@ -52186,6 +54391,36 @@
           "access_token"
         ],
         "title": "TokenResponse",
+        "type": "object"
+      },
+      "ToolMeasurement": {
+        "additionalProperties": false,
+        "properties": {
+          "length_mm": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Length Mm",
+            "type": "number"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/PositiveID"
+          },
+          "spool_id": {
+            "$ref": "#/components/schemas/PositiveID"
+          },
+          "tool_index": {
+            "minimum": 0.0,
+            "title": "Tool Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tool_index",
+          "spool_id",
+          "revision",
+          "length_mm"
+        ],
+        "title": "ToolMeasurement",
         "type": "object"
       },
       "TrashImpactRead": {
@@ -54518,13 +56753,36 @@
         "title": "VaultStatsRead",
         "type": "object"
       },
+      "Vendor": {
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "Vendor",
+        "type": "object"
+      },
       "VerifiedReplacementSpool": {
         "additionalProperties": false,
         "properties": {
           "spool_filament_id": {
-            "exclusiveMinimum": 0.0,
-            "title": "Spool Filament Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
           },
           "spool_id": {
             "exclusiveMinimum": 0.0,
@@ -54775,6 +57033,22 @@
         ],
         "title": "WeekStart",
         "type": "integer"
+      },
+      "WeightUse": {
+        "additionalProperties": false,
+        "properties": {
+          "use_weight": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Use Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "use_weight"
+        ],
+        "title": "WeightUse",
+        "type": "object"
       },
       "WorkFailure": {
         "properties": {
@@ -72466,6 +74740,829 @@
         "summary": "Import selected files from a multi-file model page",
         "tags": [
           "ingest"
+        ]
+      }
+    },
+    "/api/v1/inventory": {
+      "get": {
+        "operationId": "read_inventory_api_v1_inventory_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Inventory",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/catalog": {
+      "get": {
+        "operationId": "search_catalog_api_v1_inventory_catalog_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Search Catalog",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/fields": {
+      "post": {
+        "operationId": "define_field_api_v1_inventory_fields_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FieldDefinitionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldDefinitionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Define Field",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/fields/{field_id}": {
+      "delete": {
+        "operationId": "remove_field_api_v1_inventory_fields__field_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "field_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Field Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove Field",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/import/spoolman": {
+      "post": {
+        "operationId": "import_spoolman_snapshot_api_v1_inventory_import_spoolman_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpoolmanSnapshot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Import Spoolman Snapshot",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/import/spoolman/connected/preview": {
+      "post": {
+        "operationId": "preview_connected_inventory_api_v1_inventory_import_spoolman_connected_preview_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Preview Connected Inventory",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/import/spoolman/connected/switch": {
+      "post": {
+        "operationId": "switch_connected_inventory_api_v1_inventory_import_spoolman_connected_switch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectedSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Switch Connected Inventory",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/import/spoolman/preview": {
+      "post": {
+        "operationId": "preview_spoolman_snapshot_api_v1_inventory_import_spoolman_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpoolmanSnapshot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Preview Spoolman Snapshot",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/import/spoolman/switch": {
+      "post": {
+        "operationId": "switch_inventory_api_v1_inventory_import_spoolman_switch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InventorySwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Switch Inventory",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/manufacturers": {
+      "post": {
+        "operationId": "create_manufacturer_api_v1_inventory_manufacturers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManufacturerCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManufacturerRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create Manufacturer",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/manufacturers/{manufacturer_id}": {
+      "delete": {
+        "operationId": "delete_manufacturer_api_v1_inventory_manufacturers__manufacturer_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manufacturer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Manufacturer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Delete Manufacturer",
+        "tags": [
+          "inventory"
+        ]
+      },
+      "put": {
+        "operationId": "update_manufacturer_api_v1_inventory_manufacturers__manufacturer_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manufacturer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Manufacturer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManufacturerUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManufacturerRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Update Manufacturer",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/metrics": {
+      "get": {
+        "operationId": "read_inventory_metrics_api_v1_inventory_metrics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Inventory Metrics",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/spools": {
+      "post": {
+        "operationId": "create_spool_api_v1_inventory_spools_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpoolCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalSpoolRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create Spool",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/spools/{spool_id}": {
+      "patch": {
+        "operationId": "update_spool_api_v1_inventory_spools__spool_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spool_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Spool Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpoolUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalSpoolRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Update Spool",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/spools/{spool_id}/history": {
+      "get": {
+        "operationId": "read_spool_history_api_v1_inventory_spools__spool_id__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spool_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Spool Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9223372036854775807,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SpoolMovementRead"
+                  },
+                  "title": "Response Read Spool History Api V1 Inventory Spools  Spool Id  History Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Spool History",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/spools/{spool_id}/weigh": {
+      "post": {
+        "operationId": "weigh_spool_api_v1_inventory_spools__spool_id__weigh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spool_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Spool Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpoolWeigh"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalSpoolRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Weigh Spool",
+        "tags": [
+          "inventory"
         ]
       }
     },
@@ -96759,6 +99856,215 @@
         ]
       }
     },
+    "/api/v1/spool": {
+      "get": {
+        "operationId": "list_spools_api_v1_spool_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "allow_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Allow Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SpoolRecord"
+                  },
+                  "title": "Response List Spools Api V1 Spool Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Spools",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/spool/{spool_id}": {
+      "get": {
+        "operationId": "get_spool_api_v1_spool__spool_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spool_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Spool Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpoolRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Spool",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/spool/{spool_id}/use": {
+      "put": {
+        "operationId": "use_spool_api_v1_spool__spool_id__use_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spool_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Spool Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LengthUse"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WeightUse"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpoolRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Use Spool",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
     "/api/v1/spoolman": {
       "get": {
         "operationId": "get_status_api_v1_spoolman_get",
@@ -97301,7 +100607,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AttemptAccountingDecision"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AttemptAccountingDecision"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MeasuredTools"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },

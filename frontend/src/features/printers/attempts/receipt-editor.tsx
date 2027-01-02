@@ -1,4 +1,4 @@
-import { Disclosure } from "../disclosure";
+import { Disclosure } from "@/components/ui/disclosure";
 import { useRef, useState, type FormEvent } from "react";
 import { formatEnergy, kwhFromMilliwattHours } from "@/lib/electricity";
 import { useMutation } from "@tanstack/react-query";

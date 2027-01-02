@@ -73,9 +73,11 @@ from app.modules.printing.native_dispatch import (
     GrantSource,
     authorization,
 )
+from app.modules.printing.spool_inventory import stock
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.telegram import buttons as telegram_buttons
 from app.modules.telegram import links as telegram_links
+from app.schemas.spool_inventory import InventorySource
 from tests import factories
 from tests.factories.library_scale import build_library_at_scale
 
@@ -1531,3 +1533,16 @@ class TestBuildTrashedMultipartModel:
             .id
             == row.id
         )
+
+
+class TestBuildLocalSpool:
+    def test_the_production_reads_explain_its_balance(self, db_session):
+        spool = factories.build_local_spool(db_session, remaining_g=350)
+
+        inventory = stock.inventory(db_session)
+        assert spool.id is not None
+        movements = stock.history(db_session, spool.id, before=None, limit=10)
+
+        assert inventory.source is InventorySource.LOCAL
+        assert [row.remaining_g for row in inventory.spools] == [350]
+        assert [row.balance_g for row in movements] == [350]

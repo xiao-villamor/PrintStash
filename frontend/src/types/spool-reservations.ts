@@ -141,6 +141,7 @@ export interface ReservationQueueRow extends ReservationQueueIdentity, Reservati
 }
 
 export interface ReservationAccountingItem {
+  local_rolls?: Record<number, { name: string; remaining_g: number; revision: number }>;
   attempt_id: number;
   job_id: number | null;
   printer_id: number | null;
@@ -170,7 +171,7 @@ export type ReservationQueueDecision =
   | {
       action: "reselect";
       spool_selection_target: string;
-      spool_plan: (PlannedSpoolWrite & { spool_filament_id: number })[];
+      spool_plan: PlannedSpoolWrite[];
     };
 
 export interface ReservationJobReceipt {
@@ -185,7 +186,10 @@ export type ReservationAccountingResolution =
   | "no_adjustment_needed";
 
 export interface ReservationAccountingInput {
-  spools: { spool_id: number; resolution: ReservationAccountingResolution }[];
+  spools: (
+    | { spool_id: number; resolution: ReservationAccountingResolution }
+    | { spool_id: number; resolution: "deduct"; grams: number; revision: number }
+  )[];
 }
 
 export interface ReservationAccountingReceipt {

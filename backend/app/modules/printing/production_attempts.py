@@ -83,6 +83,7 @@ def record(
     observed: bool = False,
     end_observed: bool | None = None,
     terminal_usage: bool = False,
+    terminal_filament_mm: float | None = None,
     receipt_id: int | None = None,
 ) -> ProductionAttempt | None:
     """Capture the current execution after updating its job and legacy costs.
@@ -159,7 +160,11 @@ def record(
         session.flush()
         assert attempt.id is not None
         spool_reservations.stage_terminal(
-            session, job, production_attempt_id=attempt.id, receipt_id=receipt_id
+            session,
+            job,
+            production_attempt_id=attempt.id,
+            receipt_id=receipt_id,
+            terminal_filament_mm=terminal_filament_mm,
         )
     return attempt
 

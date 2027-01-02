@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import text
-from sqlmodel import Session, create_engine
+from sqlmodel import create_engine
 
 from alembic import command
 from app.db.migrate import _alembic_config
-from tests.factories import build_system_config
+from tests.factories.migration_rows import seed_schema_row
 
 PREVIOUS = "ae93c337b8fa"
 REVISION = "ca99aa40df4c"
@@ -24,9 +24,8 @@ def vault_url(tmp_path: Path) -> str:
     command.upgrade(_alembic_config(url), REVISION)
     engine = create_engine(url)
     try:
-        with Session(engine) as session:
-            build_system_config(session, currency="EUR")
-            session.commit()
+        with engine.begin() as connection:
+            seed_schema_row(connection, "system_config", id=1, currency="EUR")
     finally:
         engine.dispose()
     return url

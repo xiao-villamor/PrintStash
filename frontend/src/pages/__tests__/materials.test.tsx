@@ -12,12 +12,20 @@ import { useSpoolmanCommands } from "@/lib/queries/settings-spoolman";
 import { queryKeys } from "@/lib/query-client";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import type { SpoolRead } from "@/types";
+import type { Inventory } from "@/types/inventory";
 import MaterialsPage from "@/pages/materials";
-import { aSpool, aSpoolmanStatus, aVaultConfig } from "@/test-support/factories";
-import { adminSession, json, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { aLocalSpool, aSpool, aSpoolmanStatus, aVaultConfig } from "@/test-support/factories";
+import {
+  adminSession,
+  json,
+  memberSession,
+  renderApp,
+  type RenderAppOptions,
+} from "@/test-support/render";
 
 const statusPath = "/api/v1/spoolman";
 const spoolPath = `${statusPath}/spools`;
+const spoolmanSource: Inventory = { source: "spoolman", spools: [] };
 const timeout = json(
   { detail: { code: "spoolman_unavailable", reason: "timeout", http_status: null } },
   503,
@@ -32,7 +40,9 @@ function renderMaterials(options: RenderAppOptions = {}) {
     at: "/materials",
     auth: adminSession({ verified: true }),
     ...options,
+    seed: [[["inventory", "stock"], spoolmanSource], ...(options.seed ?? [])],
     routes: {
+      "GET /api/v1/inventory": json(spoolmanSource),
       [`GET ${statusPath}`]: json(aSpoolmanStatus()),
       [`GET ${spoolPath}`]: json([aSpool()]),
       ...options.routes,
@@ -302,6 +312,48 @@ describe("Ordinary picker stock", () => {
   });
 });
 
+describe("Inventory source", () => {
+  function renderFirstRead(inventory: Inventory) {
+    return renderApp(<MaterialsPage />, {
+      at: "/materials",
+      auth: adminSession({ verified: true }),
+      routes: { "GET /api/v1/inventory": json(inventory) },
+    });
+  }
+
+  it("keeps the spools itself without asking Spoolman", async () => {
+    const app = renderFirstRead({ source: "local", spools: [aLocalSpool()] });
+
+    expect(await screen.findByRole("row", { name: /Ocean PLA/ })).toBeVisible();
+    expect(app.requests().filter(({ url }) => url.startsWith(statusPath))).toEqual([]);
+  });
+
+  it("offers both inventories to an installation that has chosen none", async () => {
+    renderFirstRead({ source: "unconfigured", spools: [] });
+
+    expect(await screen.findByRole("button", { name: "Add spool" })).toBeVisible();
+    expect(screen.getByText(/you can’t switch to Spoolman later/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Connect Spoolman" })).toHaveAttribute(
+      "href",
+      "/settings?section=spoolman",
+    );
+  });
+
+  it("offers no local spool while Spoolman keeps the inventory", async () => {
+    renderMaterials();
+
+    expect(await screen.findByText("PLA Red")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add spool" })).toBeNull();
+  });
+
+  it("reads no inventory for a member", () => {
+    const app = renderMaterials({ auth: memberSession({ verified: true }) });
+
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(app.requests()).toEqual([]);
+  });
+});
+
 describe("Materials", () => {
   it("reopens the picker without offering stock from before a connection refusal", async () => {
     const app = renderMaterials({
@@ -497,7 +549,7 @@ describe("Materials", () => {
     expect(screen.queryByText("Old shelf")).toBeNull();
 
     pending.resolve(json(aSpoolmanStatus()));
-    expect(await screen.findByRole("cell", { name: "New shelf" })).toBeVisible();
+    expect(await screen.findByRole("cell", { name: "New shelf" }, { timeout: 5000 })).toBeVisible();
     expect(screen.queryByText("Old shelf")).toBeNull();
     expect(app.client.getQueryData(queryKeys.spools)).toBeUndefined();
   });

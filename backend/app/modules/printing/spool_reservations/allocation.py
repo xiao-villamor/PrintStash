@@ -37,6 +37,7 @@ from app.db.scopes import live
 from app.modules.derivatives import gcode_demand
 from app.modules.media.sliced_gcode import is_container
 from app.modules.printing import feed_assignments, print_spools
+from app.modules.printing.spool_inventory.source import is_local_target
 
 from .feed_mapping import feed_mapping_conflicts, feed_slots, has_explicit_feed_context
 from .inventory import normalize_color, normalize_material
@@ -309,7 +310,10 @@ def verified_identities(
         roll = observation.spools.get(submitted.spool_id)
         if (
             roll is None
-            or roll.filament_id is None
+            or (
+                roll.filament_id is None
+                and not is_local_target(observation.selection_target)
+            )
             or roll.material is None
             or (
                 submitted.spool_filament_id is not None

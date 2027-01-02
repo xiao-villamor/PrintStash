@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
+from starlette.types import Message
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from app.api.v1.jobs import _may_subscribe, events_ws
@@ -42,6 +43,7 @@ from app.db.models import (
     User,
 )
 from app.db.session import get_session_factory
+from app.db.stored_ids import stored_id
 from app.modules.identity import ws_tickets
 from app.modules.identity.auth import create_access_token
 from app.modules.work.catalog import get_engine
@@ -56,7 +58,7 @@ from tests.factories import (
 
 
 def _headers(user: User, scope: str = "write") -> dict[str, str]:
-    token = create_access_token(user.id, user.username, scope=scope)
+    token = create_access_token(stored_id(user), user.username, scope=scope)
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -841,7 +843,7 @@ class TestEventsSocket:
             inbound.put_nowait({"type": "websocket.connect"})
             sends = 0
 
-            async def send(message: dict) -> None:
+            async def send(message: Message) -> None:
                 nonlocal sends
                 if message["type"] == "websocket.send":
                     sends += 1
@@ -992,6 +994,12 @@ class TestChannelAuthorization:
         assert _may_subscribe(db_session, owner, "work:admin") is False
         assert _may_subscribe(db_session, admin, "work:admin") is True
 
+    def test_only_administrators_can_follow_inventory(
+        self, db_session: Session, owner: User, admin: User
+    ) -> None:
+        assert _may_subscribe(db_session, owner, "inventory:changed") is False
+        assert _may_subscribe(db_session, admin, "inventory:changed") is True
+
     def test_only_administrators_can_follow_global_analytics(
         self, db_session: Session, owner: User, admin: User
     ) -> None:
@@ -1007,7 +1015,9 @@ class TestChannelAuthorization:
         assert _may_subscribe(db_session, owner, channel) is False
         db_session.add(
             PrinterPermission(
-                user_id=owner.id, printer_id=printer.id, role=PrinterRole.VIEW
+                user_id=stored_id(owner),
+                printer_id=stored_id(printer),
+                role=PrinterRole.VIEW,
             )
         )
         db_session.commit()

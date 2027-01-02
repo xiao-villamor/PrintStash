@@ -152,6 +152,11 @@ const ERROR_MESSAGES = {
   artifact_costing_unsupported: "Production costing is available for STL and G-code files.",
   edit_conflict: "This record changed before your changes were saved.",
   spool_selection_target_changed: "spoolman.selection.required",
+  spool_not_found: "materials.error.notFound",
+  spool_changed: "materials.error.changed",
+  spool_archived: "materials.error.archived",
+  spoolman_inventory_active: "materials.error.spoolmanActive",
+  local_inventory_active: "materials.error.localActive",
 
   // Auth
   invalid_api_key_or_token: "Authentication failed. Sign in again.",

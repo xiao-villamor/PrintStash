@@ -24,6 +24,7 @@ from app.schemas.spool_reservations import (
     HeldPlanDecision,
     HeldPlanReceipt,
     MarginRead,
+    MeasuredTools,
     QueueReview,
     ReservationPreview,
     ReservationPreviewRequest,
@@ -121,7 +122,7 @@ async def decide_held_plan(
 @router.post("/attempts/{attempt_id}/accounting")
 def account_attempt(
     attempt_id: ResourceId,
-    body: AttemptAccountingDecision,
+    body: AttemptAccountingDecision | MeasuredTools,
     response: Response,
     actor: Admin,
     session: Database,

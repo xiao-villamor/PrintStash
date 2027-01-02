@@ -25,7 +25,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { PrintHistorySection } from "@/components/model-detail/print-history-section";
 import { queryKeys } from "@/lib/query-client";
-import { aPrinter, aSpool, aSpoolmanStatus, printerCapabilities } from "@/test-support/factories";
+import {
+  aLocalSpool,
+  aPrinter,
+  aSpool,
+  aSpoolmanStatus,
+  printerCapabilities,
+} from "@/test-support/factories";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { FileRead, ModelPrintJobRead } from "@/types";
 
@@ -125,6 +131,7 @@ function renderHistory(
     {
       seed: [[queryKeys.printers, [aPrinter({ id: 4, name: "Voron" })]], ...spoolman, ...seed],
       routes: {
+        "GET /api/v1/inventory": json({ source: "unconfigured", spools: [] }),
         "GET /api/v1/printers": json([aPrinter({ id: 4, name: "Voron" })]),
         "GET /api/v1/spoolman/status": json({ enabled: false, url: null, reachable: false }),
         "GET /api/v1/models/1/print-jobs": json(jobs),
@@ -806,6 +813,38 @@ describe("PrintHistorySection", () => {
       await openForm(userEvent.setup());
       expect(screen.queryByRole("button", { name: /Spool \(optional\)/ })).toBeNull();
       expect(app.requests().some((request) => request.url.includes("/spoolman"))).toBe(false);
+    });
+
+    it("limits a print deduction to the remaining local stock", async () => {
+      const user = userEvent.setup();
+      const roll = aLocalSpool({ name: "Copper", remaining_g: 50 });
+      const app = renderHistory({
+        routes: {
+          "GET /api/v1/inventory": json({ source: "local", spools: [roll] }),
+          "POST /api/v1/models/1/print-jobs": json(aPrintJob({ id: 31 })),
+        },
+      });
+      await openForm(user);
+      await user.click(screen.getByRole("radio", { name: "Success" }));
+      await chooseVoron(user);
+      await user.click(await screen.findByRole("button", { name: "Spool" }));
+      await user.click(await screen.findByRole("option", { name: /Copper/ }));
+      const input = screen.getByLabelText("Filament used (g)");
+      const save = screen.getByRole("button", { name: "Save record" });
+      await user.type(input, "51");
+      expect(save).toBeDisabled();
+      await user.clear(input);
+      await user.type(input, "12.5");
+      await user.click(save);
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body ?? "{}")).toMatchObject({
+        local_usage: {
+          spool_id: roll.id,
+          label_ref: roll.label_ref,
+          revision: roll.revision,
+          grams: 12.5,
+        },
+      });
     });
 
     async function recordWithSpool() {

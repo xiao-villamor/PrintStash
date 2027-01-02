@@ -495,6 +495,321 @@ checks the administrator's access and the connection before saving. Keep
 the recorded name and number on an older feed until you check the physical
 label. A saved number alone cannot confirm which inventory supplied it.
 
+## Track spools locally
+
+**Adding or importing the first local roll selects local inventory for
+the installation.** Archiving every roll keeps the inventory and its history.
+A saved Spoolman connection keeps its inventory even when you disable it.
+You cannot switch sources here.
+
+For USB scanning, see the [ESP32 NFC reader setup](../integrations/esp32-nfc/README.md).
+It reads the same roll URL as a printed QR label.
+
+As an administrator, open **Materials → Spool database** to browse the
+bundled [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) catalog. Search
+for a brand, material, color or size, for example `Prusament Galaxy PLA`.
+The search runs locally. Selecting a product fills in the new roll’s name,
+material, manufacturer, primary color, starting weight, diameter, density
+and tare when known. Check these values against your roll before saving.
+Some catalog combinations may be unavailable from the manufacturer.
+Browsing leaves your inventory unchanged. Saving creates one physical roll
+with its own history. Later catalog updates leave existing rolls unchanged.
+
+To register a roll from scratch, follow these steps.
+
+1. As an administrator, open **Materials** and choose **Add spool**.
+   Enter the roll's name, material and starting filament weight. For a
+   partly used roll, enter the actual amount left as the remaining weight.
+2. Enter the empty spool's weight as the tare if you know it. Save the roll.
+3. After printing, choose **Weigh**. If the scale reads 825 g including
+   the spool and the tare is 200 g, enter 825 g as the gross weight.
+   PrintStash records 625 g of filament. Without a tare, enter the net
+   filament weight directly.
+4. Use **History** to check how the balance changed. To correct a mistake,
+   record a new measurement or adjustment with a reason.
+
+If you have filament profiles, choose one in **Add spool** to copy its
+material, manufacturer and available physical properties. The rate per kg
+sets the price for the starting weight. You can override that price.
+Later profile edits leave the roll’s details unchanged.
+
+In Materials, filter by material, manufacturer or storage location. Choose
+**Group by** to total the matching rolls and grams in each group. Search
+and stock filters also apply to these totals. An open inventory refreshes
+when another administrator records a change or a print consumes stock.
+
+Expand **Filament and purchase details** to record diameter, density, price,
+purchase and opening dates, a lot number, notes or custom fields. Search for
+a lot number or custom value to find its rolls. Enter both diameter and density
+to see remaining meters alongside grams. Use the purchase price of the whole
+roll in your installation’s currency. A completed print using that roll costs
+the fraction of the price corresponding to the grams used. For example, 50 g
+from a 1 kg roll bought for €20 costs €1.
+
+### Record usage for several rolls
+
+In the print queue, open **Review stock → Review accounting** for a print
+awaiting a decision. For each active local roll, choose **Filament used (g)**
+and enter its measured share, or record that the balance is already correct.
+Enter only the amount still owed after any manual weighing. A combined printer
+measurement cannot tell which roll supplied how much. **Save accounting**
+applies all shares together. If a balance changed, recheck stock first.
+
+### Report measured extrusion by tool
+
+A companion with an administrator session and final extrusion counters can
+settle a completed local print that used a per-tool plan with several rolls.
+The companion must know which job and physical run its counters belong to.
+Leave the print for review if that link is uncertain, a feed changed, or
+the only numbers available are slicer estimates or a combined counter.
+
+1. Read `GET /api/v1/spoolman/reservations/queue`. In `accounting`, find the
+   matching job and printer. Check `can_account`, the production attempt and
+   the local rolls. Use the revision for each roll from `local_rolls`.
+2. POST to `/api/v1/spoolman/reservations/attempts/{attempt_id}/accounting`
+   with the item's `etag` in the `If-Match` header. Send one measurement for
+   every planned tool, including zero for an unused tool. For example, a
+   1,200 mm run could have the following report.
+
+```json
+{
+  "production_attempt_id": 42,
+  "tools": [
+    {"tool_index": 0, "spool_id": 7, "revision": 3, "length_mm": 500},
+    {"tool_index": 1, "spool_id": 9, "revision": 1, "length_mm": 700}
+  ]
+}
+```
+
+PrintStash matches the sum to the run’s recorded length and checks the
+tool assignments. It adds lengths for tools sharing a roll before converting
+to milligrams with that roll’s diameter and density. A missing measurement,
+changed balance since start, unknown dimensions on a used roll or insufficient
+stock leaves the entire report unapplied. A successful report retires the
+accounting item. After a lost response, read the queue and movement history
+again. A repeated submission with the old tag returns HTTP 412.
+Do not also send individual usage deductions for the same print.
+
+### Reuse inventory fields
+
+In **Materials → Manage → Custom fields**, save a name and a type before registering
+any stock. For example, define **Drying cycles** as a number, then select it
+under **Reuse field** when entering a roll. The value starts blank.
+Removing a definition leaves saved values intact. Fields still used on a
+record remain available as suggestions. To change a definition, remove it
+and save the new type. This leaves earlier records in their original type.
+
+In **Profiles → Filaments**, select a local profile and choose **Filament
+properties**. Administrators can set diameter, density and custom fields.
+Anyone signed in can read the profile. New rolls take their initial diameter
+and density from the selected profile. Editing the profile later leaves saved
+rolls unchanged. Edit Spoolman-managed profiles in Spoolman.
+
+In **Materials**, edit a manufacturer or open **Filament and purchase details**
+on a roll. Use **Add custom field** for a new name or **Reuse field** to select
+a name and type saved on a roll, manufacturer or filament profile. Enter a value for
+this record and save. For example, a manufacturer’s recommended drying time
+and the actual time on a roll can use the same numeric field with different
+values. Archived rolls also supply suggestions.
+
+### Switch from a connected Spoolman server
+
+Back up PrintStash and Spoolman. Finish active prints and settle
+pending stock reviews. Pause external writers until the switch finishes.
+In **Materials → Preview migration**, choose **Read from Spoolman** to
+preview up to 1,000 rolls from the enabled connection, including archived
+rolls. Check the count against Spoolman. PrintStash reads the inventory
+again when you confirm. If stock changed, read it again and review the new
+totals. The two servers cannot lock each other during the switch.
+
+Alternatively, open the JSON export described below. For larger inventories,
+include all rolls assigned to manual feeds or queued jobs in the first file. Each must be
+active and match both the saved spool ID and the filament ID. Clear any
+unverified links or unsupported assignments first. Printer-reported numbers
+from other inventories stay external.
+
+Queued jobs can move if dispatch has never started and every planned tool
+or whole-print assignment has a verified roll on this server. The exported
+material and color must match the saved reservation. Jobs without a verified
+plan block the switch. Finish or remove those jobs first.
+
+Check the printer names, feeds, balances and source server. A JSON file does
+not prove which server produced it. Confirm the backup and choose **Switch
+to local inventory**. PrintStash checks the snapshot and assignments again, clears
+the saved Spoolman URL and API key, disables write-back, imports balances and
+updates manual feeds and queued plans to the new roll IDs in one transaction.
+Transferred jobs stay on hold. In **Review stock**, check the new balances
+and printer setup before choosing **Release hold** for each job. Old mismatch
+approvals do not carry over. A conflict during the switch leaves
+the connection and stock unchanged. Preview again after resolving it.
+
+The switch is permanent for this installation. It leaves Spoolman itself
+untouched. To revert, restore the PrintStash backup. Import any remaining
+pages through **Manage → Import from Spoolman**. Do not resume external writers
+against the old server if PrintStash now owns the stock.
+
+### Import a Spoolman snapshot
+
+On an installation without a saved Spoolman connection, an administrator
+can bring in opening balances from one Spoolman server.
+
+1. Save the JSON response from `/api/v1/spool?allow_archived=true` on your
+   Spoolman server. Keep a backup of the original database. For larger
+   inventories use `limit` and `offset` to save separate pages.
+2. In **Materials → Manage → Import from Spoolman**, select a JSON list of up to
+   1,000 rolls and 8 MB. Review the number of new, archived and previously imported rolls,
+   plus the active grams to add. The preview leaves inventory unchanged.
+   Resolve any listed source ID conflicts before importing.
+3. Check **Archived** and a roll’s **History**. Each opening entry carries
+   the original Spoolman number. A retry of the same snapshot skips existing
+   entries, even if a roll has been weighed since. A conflicting source
+   number or invalid roll rejects the entire file.
+
+The import copies current balances rounded to milligrams, physical properties,
+prices, storage locations, lot numbers, comments and compatible custom values.
+The first use date supplies the opening date. Verify the currency matches.
+Old movements, printer assignments and custom field definitions stay in
+Spoolman. To reuse an existing NFC tag, [pair its UID with the imported
+roll](../integrations/esp32-nfc/README.md#reuse-an-existing-tag) in Materials.
+Importing a file leaves tags unpaired and does not synchronize later edits.
+
+To suggest a tag during import, use a spool custom text field named
+`nfc_uid` with seven hexadecimal byte pairs, such as `040001aa0bff55` or
+`04:00:01:AA:0B:FF:55`. The preview counts valid suggestions on new rolls.
+Other formats remain ordinary custom values. Retrying an import preserves
+pairing decisions. For rolls imported before this feature, pair manually.
+
+### Read local rolls from a printer client
+
+Use a PrintStash administrator bearer token. A read token can list active
+rolls with `GET /api/v1/spool` or read one with `GET /api/v1/spool/{id}`.
+The list accepts `allow_archived=true`, `offset` and `limit`. The default and
+maximum page size is 1,000 rolls. Advance `offset` by the number of rolls
+returned until a page is empty. Each roll has its
+own filament snapshot. Names identify manufacturers.
+
+A write token can report consumption to `PUT /api/v1/spool/{id}/use`.
+Send exactly one of `{"use_weight": 2.5}` in grams or `{"use_length": 1000}`
+in millimeters. Length requires a diameter and density. Set the
+`Idempotency-Key` header to a new UUID for each report and reuse that UUID
+on retry. Without the header, every request deducts stock. Choose one
+reporter per print to prevent duplicate deductions.
+
+Connect to `/api/v1/spool` over WebSocket with the same administrator bearer
+header. A committed creation emits `added`. Corrections, deductions and archive
+changes emit `updated`. Messages include `resource` (`spool`), `type`, `date` and
+the current roll in `payload`. Refetch the list on reconnect to cover missed
+events. The socket closes when access expires or is revoked.
+
+### Use a local Moonraker proxy
+
+[Moonraker's Spoolman component](https://github.com/Arksine/moonraker/blob/master/moonraker/components/spoolman.py)
+opens its socket without a bearer header. For a trusted, single-user host
+running Moonraker and PrintStash together, an Nginx loopback listener can
+attach the header. Every process that can reach that listener can read and
+charge rolls. Keep the listener off the LAN and out of shared containers.
+Do not enable this writer for prints already charged by PrintStash.
+
+Place this server block in the Nginx HTTP configuration. Adjust the upstream
+port for the local PrintStash server. In a separate file readable only by the
+Nginx administrator, set `proxy_set_header Authorization "Bearer TOKEN";` with
+a valid administrator access token. Renew the token before expiry and reload
+Nginx. Use the same IP address in the Moonraker configuration.
+
+```nginx
+server {
+    listen 127.0.0.1:7913;
+    server_name 127.0.0.1;
+    if ($host != 127.0.0.1) { return 403; }
+    if ($http_origin != "") { return 403; }
+    location ~ ^/api/v1/spool(/[0-9]+(/use)?)?$ {
+        limit_except GET PUT { deny all; }
+        proxy_pass http://127.0.0.1:8000$uri$is_args$args;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Cookie "";
+        include /etc/nginx/printstash-spool-token;
+        proxy_read_timeout 1h;
+        proxy_next_upstream off;
+    }
+    location / { return 404; }
+}
+```
+
+```ini
+[spoolman]
+server: http://127.0.0.1:7913
+```
+
+Select a roll by its PrintStash ID. Length reports need its diameter and
+density. If Moonraker loses a response and retries without an operation
+key, check movement history before correcting the balance. The proxy covers
+spool reads, usage reports and spool events. Other Spoolman resources
+are unavailable through this listener.
+
+### Monitor stock in Prometheus
+
+Scrape `/api/v1/inventory/metrics` with a read-only administrator API
+token as a bearer token. This endpoint is separate from the general server
+metrics. During an active or paused single-roll print, Materials shows measured grams
+separately from the recorded balance. The corresponding gauge is
+`printstash_spool_in_progress_grams`. A single-roll print with reliable final
+measurements records one deduction. Multi-roll totals remain unattributed.
+
+Each series carries only the local `spool_id`. Track
+`printstash_spool_remaining_grams`, `printstash_spool_used_grams` and
+`printstash_spool_archived`. The used amount is the difference from the
+starting weight, floored at zero. Weighing can correct that value in either
+direction. `printstash_spool_remaining_meters` appears when diameter and
+density are known.
+
+### Record a print against a roll
+
+On the model page, choose **Record result** for a print missing from history.
+Choose the printer or enter its name, select a spool and enter the filament
+used in grams. Check the balance shown before saving. This works for completed,
+failed and cancelled prints. The spool history records the print number.
+
+Leave **No spool** selected if you already accounted for that material.
+Changing an existing print’s verdict leaves its balance unchanged. If someone weighs the roll while you are editing, check
+the new balance and select the roll again.
+
+### Reserve local stock for a print
+
+Choose a local spool in **Prepare print** or when adding a job to the queue.
+You can also record the physical roll on a printer feed. Select the spool on
+the job to reserve it. Queue reservations use the slicer’s demand. For
+example, after one job reserves 60 g on a 100 g roll, a second 60 g job
+needs 20 g more. Open **Review stock** in the queue to change its assignment.
+
+When a single-roll print completes, fails or is cancelled, PrintStash converts the
+printer’s final extrusion length to grams and records the deduction once.
+A missing or inconsistent final reading, several rolls, an intervening
+weighing, or insufficient stock leaves the attempt for review. Check the
+roll, correct its balance in Materials if needed, then resolve the attempt
+in **Review stock**. The printer’s progress alone never changes the balance.
+
+### Label a roll or register another like it
+
+Open the roll’s **More actions** menu in Materials.
+
+- **Duplicate** opens a new roll with the same details and a full starting
+  weight. Check the tare, location and remaining weight before saving.
+  The new roll has its own number and history.
+- **Print label** previews the roll number, material, name and a QR code.
+  Choose 85 × 40 mm or 50 × 25 mm and up to 12 copies. Select the details
+  to include and check the preview for long names. Use actual size in the
+  print dialog. Print from a PrintStash address your scanner can reach. The code opens
+  the roll in Materials after administrator sign-in. It grants no access
+  by itself. A label keeps pointing to the same roll after renaming or
+  archiving. Reprint it if the server address changes.
+- **All spools** returns from a label to the catalog.
+
+Choose **Manage → Export CSV** in the page header for all local rolls, including
+archived rolls and those outside the current filter. Weights are in grams.
+This file is a stock snapshot. Use a vault backup to retain movement history.
+
 ## Find a spool
 
 1. As a vault administrator, save your connection in **Settings → Spoolman**.

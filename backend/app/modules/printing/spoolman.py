@@ -194,9 +194,17 @@ class SpoolmanClient:
         if resp.status_code < 200 or resp.status_code >= 300:
             raise _http_failure(resp)
         try:
-            return resp.json()
+            data = resp.json()
         except ValueError:
             return {"raw": resp.text}
+        if method == "GET" and path == "/spool" and isinstance(data, list):
+            total = resp.headers.get("x-total-count")
+            if isinstance(total, str) and total != str(len(data)):
+                raise SpoolmanError(
+                    "Spoolman inventory count does not match the response",
+                    code=SpoolmanFailure.MALFORMED_INVENTORY,
+                )
+        return data
 
     # --- Read side ---------------------------------------------------------
 

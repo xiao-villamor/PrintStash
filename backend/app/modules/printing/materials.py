@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from math import isfinite
+from typing import Literal
 
 from printstash_core.printers.material_stations import MaterialStation
 from sqlalchemy import Row, null, union_all, update
@@ -21,6 +22,7 @@ from app.db.models import (
     File,
     FilePlateMaterialRequirement,
     LibraryRevision,
+    LocalSpool,
     MaterialPresenceBasis,
     MaterialSlotState,
     MaterialSource,
@@ -47,6 +49,7 @@ from app.modules.printing.printer_names import (
     machine_key,
     machine_label,
 )
+from app.modules.printing.spool_inventory import source as inventory_source
 from app.schemas.materials import (
     MAX_MANUAL_SLOTS,
     MAX_MANUAL_TOOLS,
@@ -92,7 +95,9 @@ def _provider_stale(provider_current: bool, observed_at: datetime | None) -> boo
     return observed_at is None or not provider_current
 
 
-def _confidence(source: MaterialSource) -> str:
+def _confidence(
+    source: MaterialSource,
+) -> Literal["operator_set", "provider_reported", "externally_tracked"]:
     if source == MaterialSource.BAMBU_AMS or source in STATION_SOURCES:
         return "provider_reported"
     if source == MaterialSource.MOONRAKER_SPOOLMAN:
@@ -273,6 +278,37 @@ def _material_state(snapshot: Sequence[Row]) -> PrinterMaterialStateRead:
     )
 
 
+def _local_slot_names(
+    session: Session, slots: Sequence[MaterialSlotWrite]
+) -> dict[str, str]:
+    selections = [
+        slot
+        for slot in slots
+        if slot.spool_selection_target is not None
+        and inventory_source.is_local_target(slot.spool_selection_target)
+    ]
+    if not selections:
+        return {}
+    ids = {slot.spool_id for slot in selections if slot.spool_id is not None}
+    names = dict(
+        session.exec(
+            select(LocalSpool.id, LocalSpool.name).where(
+                col(LocalSpool.id).in_(ids), col(LocalSpool.archived).is_(False)
+            )
+        ).all()
+    )
+    result = {}
+    for slot in selections:
+        if (
+            slot.spool_id is None
+            or slot.spool_id not in names
+            or slot.spool_filament_id is not None
+        ):
+            raise OperationError("stock_selection_changed", kind=ErrorKind.CONFLICT)
+        result[slot.slot_key] = names[slot.spool_id]
+    return result
+
+
 def _selection_target(slots: Sequence[MaterialSlotWrite]) -> str | None:
     targets = set()
     for slot in slots:
@@ -353,11 +389,7 @@ def _claim_manual_save(
         ).first()
         _require_selection_authority(session, actor, target)
         edit, config = spoolman_editing.read(session)
-        if (
-            config is None
-            or not config.spoolman_enabled
-            or target != spoolman_editing.inventory_target(edit, config)
-        ):
+        if config is None or target != inventory_source.stock_target(edit, config):
             raise OperationError(
                 "spool_selection_target_changed", kind=ErrorKind.PRECONDITION_FAILED
             )
@@ -365,7 +397,9 @@ def _claim_manual_save(
             select(col(SystemConfig.id))
             .where(
                 col(SystemConfig.id) == 1,
-                col(SystemConfig.spoolman_enabled).is_(True),
+                col(SystemConfig.local_inventory_enabled).is_(True)
+                if config.local_inventory_enabled
+                else col(SystemConfig.spoolman_enabled).is_(True),
                 col(SystemConfig.spoolman_target_version)
                 == config.spoolman_target_version,
             )
@@ -533,6 +567,7 @@ def _stage_manual_state(
                 updated_at=now,
             )
         )
+    local_names = _local_slot_names(session, payload.slots)
     for item in payload.slots:
         replacement = PrinterMaterialSlot(
             printer_id=printer_id,
@@ -546,7 +581,7 @@ def _stage_manual_state(
             material_brand=item.material_brand.strip() if item.material_brand else None,
             color_hex=item.color_hex,
             spool_id=item.spool_id,
-            spool_name=item.spool_name,
+            spool_name=local_names.get(item.slot_key, item.spool_name),
             spool_filament_id=item.spool_filament_id,
             observed_at=now,
             created_by=current_user.id,
@@ -589,7 +624,7 @@ def _stage_manual_state(
 
 @dataclass(frozen=True)
 class CompatibilityResult:
-    verdict: str
+    verdict: Literal["compatible", "mismatch", "unknown"]
     reasons: tuple[str, ...]
     missing_materials: tuple[str, ...] = ()
     color_advisories: tuple[str, ...] = ()

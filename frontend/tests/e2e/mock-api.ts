@@ -3070,6 +3070,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/inventory" && req.method === "GET") {
+    sendJson(res, { source: "spoolman", spools: [] });
+    return;
+  }
   if (url.pathname === "/api/v1/spoolman/spools") {
     sendJson(res, []);
     return;

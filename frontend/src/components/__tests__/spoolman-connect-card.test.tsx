@@ -119,6 +119,19 @@ describe("SpoolmanConnectCard", () => {
         ),
       ).toBeInTheDocument();
     });
+    it("explains that locally kept spools prevent the connection", async () => {
+      renderCard({
+        routes: { "PUT /api/v1/spoolman": json({ detail: "local_inventory_active" }, 409) },
+      });
+      await screen.findByDisplayValue("http://spoolman.test:7912");
+
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(
+        await screen.findByText(/PrintStash already keeps the spools of this installation/),
+      ).toBeVisible();
+    });
+
     it("retains a rejected connection draft", async () => {
       renderCard({ routes: { "PUT /api/v1/spoolman": json({ detail: "edit_conflict" }, 412) } });
       const input = await screen.findByDisplayValue("http://spoolman.test:7912");

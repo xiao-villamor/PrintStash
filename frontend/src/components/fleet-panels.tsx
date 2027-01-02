@@ -323,7 +323,9 @@ export function FleetQueuePanel({
   // Configuration admission is independent of the live Fleet and stock review queries.
   const spoolman = useSpoolmanStatus({ enabled: canCheckStock });
   const canReviewStock =
-    canCheckStock && spoolman.isSuccess && spoolman.data?.enabled && !!spoolman.data.base_url;
+    canCheckStock &&
+    spoolman.isSuccess &&
+    (spoolman.data?.local_inventory || (spoolman.data?.enabled && !!spoolman.data.base_url));
   const [stockReview, setStockReview] = useState<{
     session: number;
     instance: number;

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { readWeight, refreshInventory, useInventory } from "@/features/inventory";
+import type { Spool } from "@/types/inventory";
 import { suggestedCause, suggestedVerdict, useReviewPrint } from "@/features/printers/outcomes";
 import { currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { createManualPrintJob } from "@/lib/api";
@@ -21,6 +23,8 @@ interface UnlistedPrint {
   startedAt: string;
   finishedAt: string;
   spool: SpoolChoice | null;
+  local: Spool | null;
+  used: string;
   error: string;
   category: FailureCategory;
 }
@@ -32,6 +36,8 @@ const BLANK_PRINT: UnlistedPrint = {
   startedAt: "",
   finishedAt: "",
   spool: null,
+  local: null,
+  used: "",
   error: "",
   category: "unknown",
 };
@@ -54,9 +60,26 @@ function useUnlistedPrint() {
   const spoolmanEnabled = administrator && spoolman.data?.enabled === true;
   const spoolsQuery = useSpools({ enabled: spoolmanEnabled });
   const spools = spoolsQuery.data ?? [];
+  const localEnabled = administrator && spoolman.data?.enabled === false;
+  const inventory = useInventory(localEnabled);
+  const rolls =
+    localEnabled && inventory.isSuccess && inventory.data.source === "local"
+      ? inventory.data.spools.filter((roll) => !roll.archived)
+      : [];
+  const selected = print.local;
+  const weight = readWeight(print.used);
+  const grams = "grams" in weight ? weight.grams : null;
+  const localChanged =
+    selected !== null &&
+    !rolls.some(
+      (roll) => roll.label_ref === selected.label_ref && roll.revision === selected.revision,
+    );
   const onlyPrinterId = printers.length === 1 ? printers[0].id : null;
   return {
     print,
+    rolls,
+    grams,
+    localChanged,
     update: (change: Partial<UnlistedPrint>) => setPrint((current) => ({ ...current, ...change })),
     printers,
     printerId: print.otherPrinter ? null : (print.printerId ?? onlyPrinterId),
@@ -69,14 +92,23 @@ function useUnlistedPrint() {
 
 export type UnlistedPrintDraft = ReturnType<typeof useUnlistedPrint>;
 
-function unlistedBlockedReason({ print, printerId, needsSpoolReview }: UnlistedPrintDraft) {
+function unlistedBlockedReason({
+  print,
+  printerId,
+  needsSpoolReview,
+  localChanged,
+  grams,
+}: UnlistedPrintDraft) {
   if (print.otherPrinter ? print.otherPrinterName.trim() === "" : printerId === null)
     return uiText("Choose the printer that ran it.");
+  if (localChanged) return uiText("materials.error.changed");
+  if (print.local && (grams === null || grams <= 0 || grams > print.local.remaining_g))
+    return uiText("materials.usageRange");
   return needsSpoolReview ? uiText("spoolman.selection.footer") : null;
 }
 
 function manualRecord(
-  { print, printerId }: UnlistedPrintDraft,
+  { print, printerId, grams }: UnlistedPrintDraft,
   fileId: number,
   outcome: RecordOutcome,
 ) {
@@ -85,6 +117,15 @@ function manualRecord(
     printer_name: print.otherPrinter ? print.otherPrinterName.trim() : null,
     file_id: fileId,
     state: outcome,
+    ...(print.local &&
+      grams !== null && {
+        local_usage: {
+          spool_id: print.local.id,
+          revision: print.local.revision,
+          label_ref: print.local.label_ref,
+          grams,
+        },
+      }),
     spool_id: print.spool?.spool_id ?? null,
     spool_name: print.spool?.spool_name ?? null,
     spool_filament_id: print.spool?.spool_filament_id ?? null,
@@ -161,7 +202,11 @@ export function useResultDraft({
   }
 
   async function record(file: number, result: RecordOutcome) {
-    onJobCreated(await createManualPrintJob(modelId, manualRecord(unlisted, file, result)));
+    try {
+      onJobCreated(await createManualPrintJob(modelId, manualRecord(unlisted, file, result)));
+    } finally {
+      if (unlisted.print.local) void refreshInventory(client);
+    }
     onSaved();
     const message = uiText("Print record added");
     if (onViewActivity)

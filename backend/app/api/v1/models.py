@@ -137,6 +137,7 @@ from app.modules.printing import (
 from app.modules.printing.failure_categories import set_failure_category
 from app.modules.printing.printer_jobs import reproducibility_payload
 from app.modules.printing.printer_provider import get_provider_client
+from app.modules.printing.spool_inventory import stock
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     cleanup_status,
@@ -1522,7 +1523,10 @@ def create_manual_print_job(
     session.add(job)
     session.flush()
     assert job.id is not None
-    print_spools.stage_plan(session, job, plan)
+    if payload.local_usage is not None:
+        stock.stage_print_usage(session, current_user, job, payload.local_usage)
+    else:
+        print_spools.stage_plan(session, job, plan)
     if state == PrintJobState.COMPLETED:
         job.filament_g_effective, job.cost = print_results.resolve_completion_cost(
             session, job

@@ -1086,6 +1086,44 @@ describe("FleetReservationReview", () => {
     expect(app.requestsWithMethod("POST")).toEqual([]);
   });
 
+  it("submits each measured share with its roll revision", async () => {
+    const user = userEvent.setup();
+    const app = renderReview({
+      data: review({
+        jobs: [],
+        accounting: [
+          {
+            ...attempt,
+            local_rolls: {
+              6: { name: "Copper", remaining_g: 50, revision: 3 },
+              9: { name: "Silver", remaining_g: 40, revision: 2 },
+            },
+          },
+        ],
+      }),
+      routes: {
+        [`POST ${path}/attempts/52/accounting`]: json({ attempt_id: 52, etag: attemptTag }),
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Review accounting" }));
+    for (const id of [6, 9])
+      await user.selectOptions(screen.getByRole("combobox", { name: `Spool ${id}` }), "deduct");
+    const save = screen.getByRole("button", { name: "Save accounting" });
+    const silver = screen.getByRole("textbox", { name: /Silver/ });
+    await user.type(screen.getByRole("textbox", { name: /Copper/ }), "2.5");
+    await user.type(silver, "41");
+    expect(save).toBeDisabled();
+    await user.clear(silver);
+    await user.type(silver, "3");
+    await user.click(save);
+    expect(writtenBody(app, "POST")).toEqual({
+      spools: [
+        { spool_id: 6, resolution: "deduct", revision: 3, grams: 2.5 },
+        { spool_id: 9, resolution: "deduct", revision: 2, grams: 3 },
+      ],
+    });
+  });
+
   it("submits one explicit accounting decision for every affected spool", async () => {
     const user = userEvent.setup();
     const app = renderReview({

@@ -1,4 +1,4 @@
-import { Disclosure } from "../disclosure";
+import { Disclosure } from "@/components/ui/disclosure";
 import type { ReactNode } from "react";
 import type { AttemptEnergy, AttemptReceipt, EnergySource } from "@/lib/api/attempt-receipts";
 import { exactMoneyTitle, formatMoney } from "@/lib/currency";

@@ -1,28 +1,25 @@
 import { FilamentSpool } from "@/components/ui/filament-spool";
-import { RefreshCw, Search, SearchX } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Segmented } from "@/components/ui/segmented";
-import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
-import { Input } from "@/components/ui/input";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import {
-  buildSpoolSearchIndex,
-  isLowSpool,
-  spoolDisplayColor,
-  spoolFillPercent,
-  spoolMatcher,
-  spoolWeight,
-} from "@/features/printers/spool-display";
-import { SpoolFillMeter } from "@/features/printers/spool-fill-meter";
+  LocalInventory,
+  MigrationPreview,
+  SpoolCatalog,
+  useInventory,
+  type CatalogSpool,
+} from "@/features/inventory";
+import { isLowSpool, spoolFillPercent } from "@/features/printers/spool-display";
 import { useAuth } from "@/lib/auth-context";
 import { formatMoney } from "@/lib/currency";
 import { parseApiError } from "@/lib/errors";
-import { formatCost, formatNumber, formatPercent, timeAgo } from "@/lib/format";
+import { formatCost, formatNumber, timeAgo } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import { useRouter, useSearchParams } from "@/lib/navigation";
@@ -37,105 +34,30 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import type { SpoolRead } from "@/types";
 
-const PAGE_SIZE = 50;
-
-function NotRecorded() {
-  const { t } = useI18n();
-  return (
-    <span className="text-muted-foreground">
-      <span aria-hidden>—</span>
-      <span className="sr-only">{t("Unknown")}</span>
-    </span>
-  );
+function catalogSpool(spool: SpoolRead): CatalogSpool {
+  return {
+    id: spool.id,
+    name: spool.name,
+    filament_name: spool.filament_name,
+    material: spool.material,
+    vendor_name: spool.vendor_name,
+    color_hex: spool.color_hex,
+    location: spool.location,
+    remaining: spool.remaining_weight,
+    fill: spoolFillPercent(spool),
+  };
 }
 
-function SpoolRow({ spool, currency }: { spool: SpoolRead; currency: string | null }) {
-  const { t, locale } = useI18n();
-  const color = spoolDisplayColor(spool.color_hex, locale);
-  const name = spool.name?.trim();
-  const filament = spool.filament_name?.trim();
-  const fill = spoolFillPercent(spool);
-  const cell = "min-w-0 align-top wrap-anywhere @min-[56rem]/page:px-3 @min-[56rem]/page:py-2";
-  const label = "block text-xs text-muted-foreground @min-[56rem]/page:hidden";
-  return (
-    <tr className="border-t border-border @max-[56rem]/page:grid @max-[56rem]/page:grid-cols-2 @max-[56rem]/page:gap-3 @max-[56rem]/page:p-4">
-      <th
-        scope="row"
-        className={`${cell} col-span-full text-start font-medium @min-[56rem]/page:font-normal`}
-      >
-        <span className="block font-mono text-xs text-muted-foreground">#{spool.id}</span>
-        {name || filament || t("Spool")}
-        {name && filament && name !== filament && (
-          <span className="block text-xs text-muted-foreground">{filament}</span>
-        )}
-      </th>
-      <td className={cell}>
-        <span aria-hidden className={label}>
-          {t("Material")}
-        </span>
-        {spool.material?.trim() || <NotRecorded />}
-      </td>
-      <td className={cell}>
-        <span aria-hidden className={label}>
-          {t("Manufacturer")}
-        </span>
-        {spool.vendor_name?.trim() || <NotRecorded />}
-      </td>
-      <td className={cell}>
-        <span aria-hidden className={label}>
-          {t("Color")}
-        </span>
-        {color ? (
-          <span className="flex items-center gap-2" title={color.hex}>
-            <span
-              aria-hidden
-              className="size-5 shrink-0 rounded-full border border-border-strong"
-              style={{ backgroundColor: color.hex }}
-            />
-            {color.label}
-          </span>
-        ) : (
-          <NotRecorded />
-        )}
-      </td>
-      <td className={cell}>
-        <span aria-hidden className={label}>
-          {t("materials.storageLocation")}
-        </span>
-        {spool.location?.trim() || <NotRecorded />}
-      </td>
-      <td className={`${cell} @min-[56rem]/page:text-end`}>
-        <span aria-hidden className={label}>
-          {t("materials.remaining")}
-        </span>
-        <span className="block tabular-nums">{spoolWeight(spool.remaining_weight)}</span>
-        {fill !== null && (
-          <span className="@min-[56rem]/page:ms-auto mt-1.5 flex max-w-36 items-center gap-2">
-            <SpoolFillMeter percent={fill} className="min-w-0 flex-1" />
-            <span
-              className={`w-9 shrink-0 text-end font-mono text-xs tabular-nums ${
-                isLowSpool(fill) ? "font-medium text-warning" : "text-muted-foreground"
-              }`}
-            >
-              {formatPercent(Math.round(fill))}
-            </span>
-          </span>
-        )}
-      </td>
-      <td className={`${cell} @min-[56rem]/page:text-end tabular-nums`}>
-        <span aria-hidden className={label}>
-          {t("Cost per kg")}
-        </span>
-        {spool.cost_per_kg === null ? (
-          <NotRecorded />
-        ) : currency === null ? (
-          formatCost(spool.cost_per_kg)
-        ) : (
-          formatMoney(spool.cost_per_kg, currency)
-        )}
-      </td>
-    </tr>
-  );
+function CostPerKg({ cost, currency }: { cost: number | null; currency: string | null }) {
+  const { t } = useI18n();
+  if (cost === null)
+    return (
+      <span className="text-muted-foreground">
+        <span aria-hidden>—</span>
+        <span className="sr-only">{t("Unknown")}</span>
+      </span>
+    );
+  return currency === null ? formatCost(cost) : formatMoney(cost, currency);
 }
 
 function runsLow(spool: SpoolRead): boolean {
@@ -143,48 +65,7 @@ function runsLow(spool: SpoolRead): boolean {
   return fill !== null && isLowSpool(fill);
 }
 
-function SpoolTableHead() {
-  const { t } = useI18n();
-  return (
-    <thead className="@max-[56rem]/page:sr-only bg-muted/40 text-xs wrap-anywhere text-muted-foreground">
-      <tr className="text-start">
-        <th scope="col" className="w-1/5 px-3 py-2 text-start font-medium">
-          {t("Spool")}
-        </th>
-        <th scope="col" className="px-3 py-2 text-start font-medium">
-          {t("Material")}
-        </th>
-        <th scope="col" className="w-36 px-3 py-2 text-start font-medium">
-          {t("Manufacturer")}
-        </th>
-        <th scope="col" className="px-3 py-2 text-start font-medium">
-          {t("Color")}
-        </th>
-        <th scope="col" className="w-1/5 px-3 py-2 text-start font-medium">
-          {t("materials.storageLocation")}
-        </th>
-        <th scope="col" className="w-32 px-3 py-2 text-end font-medium">
-          {t("materials.remaining")}
-        </th>
-        <th scope="col" className="px-3 py-2 text-end font-medium">
-          {t("Cost per kg")}
-        </th>
-      </tr>
-    </thead>
-  );
-}
-
-function StockFilter({
-  lowOnly,
-  all,
-  low,
-  onChange,
-}: {
-  lowOnly: boolean;
-  all: number;
-  low: number;
-  onChange: () => void;
-}) {
+function StockFilter({ lowOnly, all, low }: { lowOnly: boolean; all: number; low: number }) {
   const { t } = useI18n();
   const router = useRouter();
   return (
@@ -195,17 +76,14 @@ function StockFilter({
         { value: "all", label: `${t("All")} ${formatNumber(all)}` },
         { value: "low", label: `${t("materials.runningLow")} ${formatNumber(low)}` },
       ]}
-      onChange={(next) => {
-        onChange();
-        router.replace(next === "low" ? "/materials?stock=low" : "/materials");
-      }}
+      onChange={(next) => router.replace(next === "low" ? "/materials?stock=low" : "/materials")}
     />
   );
 }
 
 type StockSnapshot = { rows: SpoolRead[]; readAt: number };
 
-function Catalog({
+function SpoolmanCatalog({
   snapshot,
   scope,
   loading,
@@ -218,150 +96,51 @@ function Catalog({
   problem: string | null;
   children: ReactNode;
 }) {
-  const { t, locale } = useI18n();
-  const titleId = useId();
+  const { t } = useI18n();
   const rows = snapshot?.rows;
   const lowOnly = useSearchParams().get("stock") === "low";
   const config = useVaultConfig({ retry: false });
   const currency = config.isError ? null : (config.data?.currency ?? null);
-  const [search, setSearch] = useState("");
-  const [visible, setVisible] = useState(PAGE_SIZE);
-  const [previousScope, setPreviousScope] = useState(scope);
-  if (previousScope !== scope) {
-    setPreviousScope(scope);
-    setSearch("");
-    setVisible(PAGE_SIZE);
-  }
   const sorted = useMemo(() => rows?.toSorted((a, b) => a.id - b.id) ?? [], [rows]);
-  const index = useMemo(() => buildSpoolSearchIndex(sorted, locale), [sorted, locale]);
   const low = useMemo(() => sorted.filter(runsLow), [sorted]);
-  const filtered = useMemo(() => {
-    const stock = lowOnly ? low : sorted;
-    if (!search.trim()) return stock;
-    const matches = spoolMatcher(index, search, locale);
-    return stock.filter(({ id }) => matches(id));
-  }, [index, locale, low, lowOnly, search, sorted]);
 
   return (
-    <Card role="region" aria-labelledby={titleId} className="overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-4 sm:px-5">
-        <div className="min-h-9">
-          <h2 id={titleId} className="text-sm font-semibold">
-            {t("materials.inventory")}
-          </h2>
-          {snapshot && <Observation readAt={snapshot.readAt} failed={problem !== null} />}
-        </div>
-        {snapshot && sorted.length > 0 && (
-          <StockFilter
-            lowOnly={lowOnly}
-            all={sorted.length}
-            low={low.length}
-            onChange={() => setVisible(PAGE_SIZE)}
-          />
-        )}
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/30 p-3">
-        <div className="relative w-full sm:max-w-sm">
-          <Search
-            aria-hidden
-            className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            type="search"
-            className="ps-9"
-            value={snapshot ? search : ""}
-            disabled={!snapshot}
-            aria-label={t("materials.search")}
-            placeholder={t("materials.search")}
-            onChange={(event) => {
-              setSearch(event.currentTarget.value);
-              setVisible(PAGE_SIZE);
-            }}
-          />
-        </div>
-        {snapshot && (
-          <p role="status" className="text-sm text-muted-foreground">
-            {t("materials.shownCount", {
-              shown: formatNumber(Math.min(visible, filtered.length)),
-              count: formatNumber(filtered.length),
-            })}
-          </p>
-        )}
-      </div>
+    <SpoolCatalog
+      spools={snapshot && (lowOnly ? low : sorted)}
+      total={sorted.length}
+      describe={catalogSpool}
+      scope={scope}
+      view={lowOnly ? "low" : "all"}
+      loading={loading}
+      observation={snapshot && <Observation readAt={snapshot.readAt} failed={problem !== null} />}
+      filter={
+        snapshot &&
+        sorted.length > 0 && <StockFilter lowOnly={lowOnly} all={sorted.length} low={low.length} />
+      }
+      empty={
+        sorted.length > 0
+          ? { title: t("materials.noneLow") }
+          : { title: t("materials.empty"), description: t("materials.emptyHelp") }
+      }
+      last={{
+        label: t("Cost per kg"),
+        headClass: "",
+        cellClass: "@min-[56rem]/page:text-end tabular-nums",
+        render: (spool) => (
+          <>
+            <span
+              aria-hidden
+              className="block text-xs text-muted-foreground @min-[56rem]/page:hidden"
+            >
+              {t("Cost per kg")}
+            </span>
+            <CostPerKg cost={spool.cost_per_kg} currency={currency} />
+          </>
+        ),
+      }}
+    >
       {children}
-      {snapshot && filtered.length === 0 && (
-        <EmptyState
-          icon={!rows?.length || !search.trim() ? FilamentSpool : SearchX}
-          title={t(
-            !rows?.length
-              ? "materials.empty"
-              : search.trim()
-                ? "materials.noMatches"
-                : "materials.noneLow",
-          )}
-          description={rows?.length ? undefined : t("materials.emptyHelp")}
-        />
-      )}
-      {(loading || (snapshot && filtered.length > 0)) && (
-        <div className="overflow-x-auto">
-          {loading && (
-            <p role="status" className="sr-only">
-              {t("Loading…")}
-            </p>
-          )}
-          <table aria-busy={loading} className="w-full table-fixed text-sm">
-            <caption className="sr-only">{t("materials.inventory")}</caption>
-            <SpoolTableHead />
-            <tbody>
-              {loading
-                ? ["first", "second", "third"].map((row) => (
-                    <tr key={row} aria-hidden className="border-t border-border">
-                      {[
-                        "spool",
-                        "material",
-                        "manufacturer",
-                        "color",
-                        "location",
-                        "remaining",
-                        "cost",
-                      ].map((column) => (
-                        <td key={column} className="h-13 px-3 py-2 align-top">
-                          <Skeleton
-                            className={
-                              column === "remaining" || column === "cost"
-                                ? "ms-auto h-4 w-1/2"
-                                : "h-4 w-3/4"
-                            }
-                          />
-                          {column === "spool" && <Skeleton className="mt-1 h-3 w-1/2" />}
-                        </td>
-                      ))}
-                    </tr>
-                  ))
-                : filtered
-                    .slice(0, visible)
-                    .map((spool) => <SpoolRow key={spool.id} spool={spool} currency={currency} />)}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {snapshot && filtered.length > PAGE_SIZE && (
-        <div className="border-t p-3">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-disabled={visible >= filtered.length}
-            className="aria-disabled:opacity-50"
-            onClick={() => {
-              if (visible < filtered.length) setVisible(visible + PAGE_SIZE);
-            }}
-          >
-            {t("Show more")}
-          </Button>
-        </div>
-      )}
-    </Card>
+    </SpoolCatalog>
   );
 }
 
@@ -393,7 +172,7 @@ function Observation({ readAt, failed }: { readAt: number; failed: boolean }) {
   );
 }
 
-function InventoryPage({ session }: { session: number }) {
+function SpoolmanInventory({ session }: { session: number }) {
   const { t } = useI18n();
   const status = useMaterialsSpoolmanStatus(session);
   const [confirmed, setConfirmed] = useState(false);
@@ -472,6 +251,7 @@ function InventoryPage({ session }: { session: number }) {
         title={t("nav.materials")}
         actions={
           <>
+            {configured && !refused && <MigrationPreview key={configured.edit_epoch} />}
             {!unconnected && settings}
             <Button
               type="button"
@@ -502,16 +282,25 @@ function InventoryPage({ session }: { session: number }) {
           />
         </Card>
       ) : (
-        <Catalog
+        <SpoolmanCatalog
           snapshot={snapshot}
           scope={snapshot && base ? JSON.stringify([base.edit_epoch, base.edit_version]) : null}
           problem={problem}
           loading={!snapshot && !problem && (!configured || base !== null)}
         >
           {problem && <ErrorState message={problem} title={t("materials.unavailable")} />}
-        </Catalog>
+        </SpoolmanCatalog>
       )}
     </PageContainer>
+  );
+}
+
+function Inventory({ session }: { session: number }) {
+  const inventory = useInventory();
+  return inventory.data?.source === "spoolman" ? (
+    <SpoolmanInventory session={session} />
+  ) : (
+    <LocalInventory read={inventory} />
   );
 }
 
@@ -519,8 +308,7 @@ export default function MaterialsPage() {
   const { t } = useI18n();
   const { verified, refresh } = useAuth();
   const session = useSpoolmanAdministrator();
-  if (session !== null && verified === true)
-    return <InventoryPage key={session} session={session} />;
+  if (session !== null && verified === true) return <Inventory key={session} session={session} />;
   return (
     <PageContainer>
       <PageHeader title={t("nav.materials")} />

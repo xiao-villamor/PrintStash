@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { FormField } from "@/components/ui/form-field";
 import { Input, inputClasses } from "@/components/ui/input";
 import { OptionPicker } from "@/components/ui/option-picker";
+import { balanceAfter, gramsText } from "@/features/inventory";
 import { chooseSpool } from "@/features/printers/spool-plan";
 import { uiText } from "@/lib/locale";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
@@ -75,8 +76,66 @@ function TimeFields({ draft: { print, update } }: { draft: UnlistedPrintDraft })
   );
 }
 
+function LocalUsage({ draft, disabled }: { draft: UnlistedPrintDraft; disabled: boolean }) {
+  const id = useId();
+  const { print, update, rolls, grams, localChanged } = draft;
+  const roll = print.local;
+  const after =
+    roll && !localChanged && grams !== null && grams > 0 && grams <= roll.remaining_g
+      ? balanceAfter(roll, "adjust", -grams)
+      : null;
+  return (
+    <>
+      <OptionPicker
+        label={uiText("Spool")}
+        disabled={disabled}
+        placeholder={uiText("No spool")}
+        searchPlaceholder={uiText("Search spools")}
+        value={localChanged ? null : (roll?.label_ref ?? null)}
+        options={rolls.map((item) => ({
+          value: item.label_ref,
+          label: `#${item.id} · ${item.name}`,
+          description: [item.material, item.location, gramsText(item.remaining_g)]
+            .filter(Boolean)
+            .join(" · "),
+          disabled: item.remaining_g === 0,
+        }))}
+        onChange={(ref) =>
+          update({
+            local: rolls.find((item) => item.label_ref === ref) ?? null,
+            used: "",
+            spool: null,
+          })
+        }
+        other={{
+          label: uiText("No spool"),
+          selected: !roll,
+          onSelect: () => update({ local: null, used: "" }),
+        }}
+      />
+      {roll && !localChanged && (
+        <FormField label={uiText("materials.usedGrams")} htmlFor={id}>
+          <Input
+            id={id}
+            disabled={disabled}
+            inputMode="decimal"
+            value={print.used}
+            onChange={(event) => update({ used: event.target.value })}
+          />
+          <p role="status" className="mt-1 text-sm text-muted-foreground">
+            {after === null
+              ? uiText("materials.remainingWeight", { weight: gramsText(roll.remaining_g) })
+              : uiText("materials.afterPrint", { weight: gramsText(after) })}
+          </p>
+        </FormField>
+      )}
+    </>
+  );
+}
+
 function SpoolFields({ draft, disabled }: { draft: UnlistedPrintDraft; disabled: boolean }) {
   const { print, update, spools, spoolsQuery, spoolmanEnabled, needsSpoolReview } = draft;
+  if (draft.rolls.length || print.local) return <LocalUsage draft={draft} disabled={disabled} />;
   return (
     <>
       {spoolmanEnabled && spoolsQuery.isError && (

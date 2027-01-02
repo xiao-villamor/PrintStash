@@ -31,6 +31,7 @@ from app.modules.analytics.print_facts import print_outcome
 from app.modules.media.sliced_gcode import plate_requirements
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.sent_files import is_print
+from app.modules.printing.spool_inventory import specifications
 from app.modules.work import events
 from app.schemas.plates import GcodePlateMetadata
 
@@ -66,12 +67,17 @@ def resolve_completion_cost(
         plate_grams = total_slicer_grams(tool.used_g for tool in tools)
         if plate_grams is not None:
             reported_slicer_g = plate_grams
-    return completion_cost(
+    grams, cost = completion_cost(
         job,
         md,
         models_costing.cost_profiles(session),
         reported_slicer_g=reported_slicer_g,
     )
+
+    rate = specifications.price_per_kg(specifications.selected_roll(session, job))
+    if rate is not None and grams is not None:
+        cost = round(rate * grams / 1000, 4)
+    return grams, cost
 
 
 def completion_cost(
@@ -140,6 +146,17 @@ class FilamentMassBasis:
 
 
 def filament_mass_basis(session: Session, job: PrintJob) -> FilamentMassBasis | None:
+    roll = specifications.selected_roll(session, job)
+    if roll is not None:
+        specs = specifications.properties(roll)
+        return FilamentMassBasis(
+            specs.diameter_mm
+            if specs and specs.diameter_mm is not None
+            else filament_svc.DEFAULT_DIAMETER_MM,
+            specs.density_g_cm3
+            if specs and specs.density_g_cm3 is not None
+            else filament_svc.density_for(roll.material),
+        )
     profile = linked_profile_for_spool(session, job.spool_filament_id)
     diameter = (
         profile.diameter_mm if profile else None

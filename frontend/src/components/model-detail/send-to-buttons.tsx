@@ -281,16 +281,19 @@ export function SendToButtons({
   const canReadSpools = user?.is_superuser === true;
   const spoolmanStatus = useSpoolmanStatus({ enabled: canReadSpools });
   const statusDenied = [401, 403].includes(parseApiError(spoolmanStatus.error).status);
-  const spoolmanEnabled = canReadSpools && !statusDenied && spoolmanStatus.data?.enabled === true;
-  const spoolsQuery = useSpools({ enabled: spoolmanEnabled });
+  const inventoryEnabled =
+    canReadSpools &&
+    !statusDenied &&
+    (spoolmanStatus.data?.enabled === true || spoolmanStatus.data?.local_inventory === true);
+  const spoolsQuery = useSpools({ enabled: inventoryEnabled });
   const spools = spoolsQuery.data ?? [];
   const [spoolChoice, setSpoolChoice] = useState<SpoolChoice | null>(null);
   const [rejectedSpoolTarget, setRejectedSpoolTarget] = useState<string>();
   const spoolAccessDenied =
     !canReadSpools || statusDenied || [401, 403].includes(parseApiError(spoolsQuery.error).status);
-  const canChooseSpools = spoolmanEnabled && !spoolAccessDenied && spools.length > 0;
+  const canChooseSpools = inventoryEnabled && !spoolAccessDenied && spools.length > 0;
   const matchingSpool =
-    spoolChoice && spoolmanEnabled && !spoolAccessDenied
+    spoolChoice && inventoryEnabled && !spoolAccessDenied
       ? currentSpool(spoolChoice, spools)
       : undefined;
   const spoolChanged =
@@ -1288,7 +1291,7 @@ export function SendToButtons({
                       read={commands.checkFleetCompatibility}
                     />
                   )}
-                  {spoolmanEnabled && spoolsQuery.isError && (
+                  {inventoryEnabled && spoolsQuery.isError && (
                     <ErrorState
                       title={uiText("Couldn't load Spoolman spools.")}
                       message={spoolmanErrorMessage(spoolsQuery.error)}

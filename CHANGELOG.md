@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+### Added
+
+- **Spoolman migration.** Preview current and archived rolls directly from
+  [your connected server](docs/provider-support.md#switch-from-a-connected-spoolman-server).
+  PrintStash checks balances again before switching and transfers verified
+  manual feeds and queued plans. Review transferred jobs before releasing them.
+
+- **Stock review.** Record measured grams per roll in one operation. Printer
+  clients can follow committed [spool events](docs/provider-support.md#read-local-rolls-from-a-printer-client)
+  over an authenticated WebSocket.
+
+- **Live filament usage.** Follow measured grams in Materials or Prometheus
+  during single-roll jobs. Printer clients can list local rolls and report
+  grams or millimeters through the [inventory API](docs/provider-support.md#read-local-rolls-from-a-printer-client).
+
+- **USB NFC reader.** Open a local roll in Materials with an optional
+  [ESP32 and PN532 companion](integrations/esp32-nfc/README.md).
+- **Spool database.** Search 10,502 filament variants from 92 manufacturers
+  offline in Materials. Select a product to prefill a new roll. Preview and import
+  Spoolman JSON to start with existing balances and archived rolls on an
+  installation without a saved Spoolman connection.
+- **Materials.** Track rolls without Spoolman. Register partly used spools,
+  weigh them and review their balance history. Duplicate a roll, print its
+  QR label or export stock as CSV. When logging a print, enter the grams
+  used to deduct them from a roll. Adding the first roll selects
+  [local inventory](docs/provider-support.md#track-spools-locally). Select local rolls for printer
+  feeds and queue reservations. Completed, failed and cancelled single-roll jobs deduct measured
+  usage when the printer supplies a matching final reading. Record purchase
+  prices, dates, lots and custom fields. Diameter and density determine
+  how many meters remain. Reuse a filament profile and group stock by
+  material, manufacturer or storage location. Administrators can monitor
+  stock through a dedicated Prometheus endpoint. Open inventories refresh
+  after committed changes. Choose a label size, details and copy count.
+
 ## 0.19.0
 
 **Verify a backup before upgrading.** This release migrates the application

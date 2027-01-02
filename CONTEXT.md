@@ -408,6 +408,18 @@ A press acts as the user linked to the Telegram account that made it, so a group
 grants nothing.
 _Avoid_: Subscriber, bot user
 
+### Materials
+
+**Spool**:
+One physical roll of filament in an inventory. Two rolls can share a filament
+profile and have different balances. The remaining weight excludes the empty
+spool (tare). A printer feed describes where material is loaded.
+
+**Stock movement**:
+A recorded change to a local spool's balance. The opening movement records
+the net filament present at registration. A weighing sets a measured balance
+and an adjustment adds or subtracts a quantity. Both preserve earlier entries.
+
 ### Background work
 
 **Job**:

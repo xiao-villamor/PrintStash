@@ -8,6 +8,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     Integer,
     String,
@@ -48,6 +49,11 @@ class SystemConfig(SQLModel, table=True):
         enum_check("preview_look", PreviewLook),
         enum_check("model_thumbnail_supersample", ThumbnailSupersample),
         enum_check("analytics_telemetry_interval", TelemetryInterval),
+        CheckConstraint(
+            "NOT local_inventory_enabled"
+            " OR (NOT spoolman_enabled AND spoolman_base_url IS NULL)",
+            name="one_inventory_source",
+        ),
     )
 
     id: Optional[int] = Field(default=1, primary_key=True)
@@ -243,6 +249,10 @@ class SystemConfig(SQLModel, table=True):
     # VAULT_MAX_RENDER_JOBS or the automatic CPU-and-memory default.
     max_render_jobs: Optional[int] = Field(default=None)
 
+    local_inventory_enabled: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default=text("false")),
+    )
     # Opt-in master switch for the Spoolman filament-inventory integration. Off
     # by default: while disabled the Spoolman API/UI are idle and no consumption
     # is written. Spoolman stays the source of truth for spools and remaining
