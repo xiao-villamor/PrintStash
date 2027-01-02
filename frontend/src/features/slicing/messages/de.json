@@ -431,5 +431,6 @@
   "attributedStl": "Diese STL enthält Farben oder Flächenattribute",
   "reviewAssignMaterial": "{filament} ({material}) den freien Plätzen {slots} zuweisen.",
   "partsChanged": "Die Teile auf dieser Platte haben sich geändert.",
-  "refreshFailed": "Motoren und Profile konnten nicht aktualisiert werden. Du kannst weiter bearbeiten."
+  "refreshFailed": "Motoren und Profile konnten nicht aktualisiert werden. Du kannst weiter bearbeiten.",
+  "engineOfflineDraft": "{name} ist offline. Du kannst weiter bearbeiten."
 }

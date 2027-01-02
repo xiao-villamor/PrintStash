@@ -29,17 +29,21 @@ export function previewable(slice: SliceSummary | null | undefined) {
   return Boolean(slice?.result && (slice.stage === "completed" || slice.stage === "saved"));
 }
 
-export interface CatalogFailure {
-  error: Error;
+export type CatalogFailure = {
   retrying: boolean;
   onRetry: () => void;
-}
+} & ({ kind: "request"; error: Error } | { kind: "offline"; error: Error | null; name: string });
 
 export function catalogFailure(
   query: Pick<UseQueryResult, "error" | "isFetching" | "refetch">,
 ): CatalogFailure | null {
   if (!query.error) return null;
-  return { error: query.error, retrying: query.isFetching, onRetry: () => void query.refetch() };
+  return {
+    kind: "request",
+    error: query.error,
+    retrying: query.isFetching,
+    onRetry: () => void query.refetch(),
+  };
 }
 
 export function enginesOptions() {

@@ -431,5 +431,6 @@
   "attributedStl": "Ce STL contient des couleurs ou des attributs de faces",
   "reviewAssignMaterial": "Affecter {filament} ({material}) aux emplacements libres ({slots}).",
   "partsChanged": "Les pièces de ce plateau ont changé.",
-  "refreshFailed": "Impossible d’actualiser les moteurs et les profils. Vous pouvez continuer vos modifications."
+  "refreshFailed": "Impossible d’actualiser les moteurs et les profils. Vous pouvez continuer vos modifications.",
+  "engineOfflineDraft": "{name} est hors ligne. Vous pouvez continuer vos modifications."
 }

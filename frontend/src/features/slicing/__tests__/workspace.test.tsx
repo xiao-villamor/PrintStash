@@ -354,7 +354,8 @@ describe("SlicingWorkspace", () => {
       "GET /api/v1/slicing/browser/runtime/bbl-x1c-0.4.json": () => pending,
     });
     try {
-      await userEvent.click(await screen.findByRole("button", { name: "Slice plate" }));
+      const slice = await screen.findByRole("button", { name: "Slice plate" }, { timeout: 5000 });
+      await userEvent.click(slice);
       await waitFor(() =>
         expect(view.requestsWithMethod("GET").some((row) => row.url.endsWith(".json"))).toBe(true),
       );
@@ -2542,6 +2543,296 @@ describe("Project provider review", () => {
     await userEvent.click(await dialog.findByRole("button", { name: "Open project" }));
     expect(screen.getByLabelText("Engine")).toHaveValue("orca");
     expect(input("Wall loops")).toHaveValue(4);
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+});
+
+describe("Offline provider recovery", () => {
+  const providers = "GET /api/v1/slicing/engines";
+  const profiles = "GET /api/v1/slicing/profiles?engine_id=desk";
+  const capabilities = ["multicolor", "color_paint"];
+  const native = { ...sliceEngine, capabilities };
+  const entry = { id: "desk", label: "Desk", execution: "desktop" };
+  const desk = { ...native, ...entry, provider_sha256: "d".repeat(64) };
+  const textured = { ...sliceProfile, id: "textured", multicolor: true, sha256: "e".repeat(64) };
+  const colors = {
+    ...sliceCatalog,
+    profiles: [{ ...textured, id: "smooth", sha256: "1".repeat(64) }, textured],
+  };
+  const online = () => json({ enabled: true, engines: [desk, native] });
+  const profileKey = ["slicing", "profiles", "desk"];
+  const offline = async (view: ReturnType<typeof open>, keepAlternative = true) => {
+    view.route({
+      [providers]: json({
+        enabled: true,
+        engines: keepAlternative ? [native] : [],
+        unavailable: [entry],
+      }),
+    });
+    await act(async () => view.client.invalidateQueries({ queryKey: ["slicing", "engines"] }));
+  };
+  function editWalls(value: string) {
+    fireEvent.change(input("Wall loops"), { target: { value } });
+  }
+  it("waits for the original catalog before resuming an offline STL draft", async () => {
+    const view = open({ [providers]: json({ enabled: true, engines: [desk] }) });
+    await userEvent.selectOptions(await screen.findByLabelText("Printer"), "printer:7");
+    await userEvent.selectOptions(screen.getByLabelText("Loaded spool"), "external:1");
+    await userEvent.click(button("Add plate"));
+    editWalls("5");
+    await offline(view, false);
+    await waitFor(() => expect(button("Slice plate")).toBeDisabled());
+    expect(input("Wall loops")).toBeEnabled();
+    expect(input("Wall loops")).toHaveValue(5);
+    expect(button("Validate")).toBeDisabled();
+    expect(screen.getByText("Desk is offline. You can keep editing.")).toBeVisible();
+    editWalls("6");
+    const pending = Promise.withResolvers<Response>();
+    const healthy = json(sliceCatalog);
+    try {
+      view.route({ [providers]: online(), [profiles]: () => pending.promise });
+      await userEvent.click(button("Retry"));
+      await waitFor(() =>
+        expect(view.client.getQueryState(profileKey)?.fetchStatus).toBe("fetching"),
+      );
+      expect(button("Slice plate")).toBeDisabled();
+      expect(button("Validate")).toBeDisabled();
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    } finally {
+      await act(async () => {
+        pending.resolve(healthy);
+        await pending.promise;
+      });
+    }
+    await waitFor(() => expect(button("Slice plate")).toBeEnabled());
+    expect(tab("Plate 2")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("Loaded spool")).toHaveValue("external:1");
+    await userEvent.click(button("Validate"));
+    await screen.findByText("Configuration validated");
+    expect(JSON.parse(view.requestsWithMethod("POST")[0].body).configuration).toMatchObject({
+      engine_id: desk.id,
+      provider_sha256: desk.provider_sha256,
+      plate_number: 2,
+      feed_id: "external:1",
+      spool_id: 4,
+      settings: { wall_loops: 6 },
+    });
+  });
+  it("discards a profile read that predates an offline event", async () => {
+    const view = open({ [providers]: online() });
+    await screen.findByText("Ready to slice");
+    editWalls("3");
+    const previous = Promise.withResolvers<Response>();
+    const old = json(sliceCatalog);
+    try {
+      view.route({ [profiles]: () => previous.promise });
+      const refresh = view.client.invalidateQueries({ queryKey: profileKey });
+      await waitFor(() =>
+        expect(view.client.getQueryState(profileKey)?.fetchStatus).toBe("fetching"),
+      );
+      await offline(view);
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      view.route({
+        [providers]: online(),
+        [profiles]: json({
+          ...sliceCatalog,
+          profiles: [{ ...sliceProfile, sha256: "f".repeat(64) }],
+        }),
+      });
+      await userEvent.click(retry);
+      await waitFor(() =>
+        expect(view.client.getQueryData(["slicing", "engines"])).toMatchObject({
+          engines: [desk, native],
+        }),
+      );
+      await act(async () => {
+        previous.resolve(old);
+        await refresh;
+      });
+      await screen.findByRole("button", { name: "Use current presets" });
+      expect(input("Wall loops")).toHaveValue(3);
+      expect(button("Validate")).toBeDisabled();
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    } finally {
+      previous.resolve(old);
+    }
+  });
+  it("keeps a working alternative selectable during a desktop outage", async () => {
+    const view = open({
+      [providers]: online(),
+      "GET /api/v1/slicing/profiles?engine_id=orca": json({
+        ...sliceCatalog,
+        profiles: [...sliceCatalog.profiles].reverse(),
+      }),
+    });
+    await userEvent.selectOptions(await screen.findByLabelText("Printer"), "printer:7");
+    await userEvent.selectOptions(screen.getByLabelText("Loaded spool"), "external:1");
+    await userEvent.click(button("Add plate"));
+    editWalls("4");
+    await offline(view);
+    await waitFor(() => expect(button("Slice plate")).toBeDisabled());
+    await userEvent.selectOptions(screen.getByLabelText("Engine"), native.id);
+    await waitFor(() => expect(button("Slice plate")).toBeEnabled());
+    expect(tab("Plate 2")).toHaveAttribute("aria-selected", "true");
+    expect(input("Wall loops")).toHaveValue(4);
+    expect(screen.getByLabelText("Process")).toHaveValue(sliceProfile.id);
+    expect(screen.queryByLabelText("Loaded spool")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it.each(["provider", "binary", "profile"])(
+    "blocks replacements discovered while restoring an offline STL draft",
+    async (changed) => {
+      const view = open({ [providers]: online() });
+      await screen.findByText("Ready to slice");
+      editWalls("5");
+      await offline(view);
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      const digest = "f".repeat(64);
+      const replacement = {
+        ...desk,
+        ...(changed === "provider" && { provider_sha256: digest }),
+        ...(changed === "binary" && { binary_sha256: digest }),
+      };
+      view.route({
+        [providers]: json({ enabled: true, engines: [replacement, native] }),
+        [profiles]: json({ ...sliceCatalog, profiles: [{ ...sliceProfile, sha256: digest }] }),
+      });
+      await userEvent.click(retry);
+      await screen.findByRole("button", { name: "Use current presets" });
+      expect(input("Wall loops")).toHaveValue(5);
+      expect(input("Wall loops")).toBeDisabled();
+      expect(button("Slice plate")).toBeDisabled();
+      expect(button("Validate")).toBeDisabled();
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    },
+  );
+
+  async function mappedProject(first = false) {
+    const data = loadedProject();
+    data.manifest.filaments = ["#AA2233", "#118877"].map((color, index) => ({
+      slot: index + 1,
+      name: null,
+      material: null,
+      color,
+    }));
+    const view = open(
+      {
+        [providers]: first ? online() : json({ enabled: true, engines: [native, desk] }),
+        [profiles]: json(colors),
+        "GET /api/v1/slicing/profiles?engine_id=orca": json(colors),
+      },
+      null,
+      undefined,
+      importedModel,
+      data,
+    );
+    const dialog = within(await screen.findByRole("dialog", { name: "Open 3MF project" }));
+    const engine = () => dialog.getByRole("combobox", { name: "Engine" });
+    if (!first) await userEvent.selectOptions(engine(), desk.id);
+    const profile = () => dialog.getByRole("combobox", { name: "Slicing profile" });
+    const mapping = () => dialog.getByRole("checkbox", { name: /PLA Basic.*PLA.*1.*2/ });
+    const accept = () => dialog.getByRole("button", { name: "Open project" });
+    await dialog.findByRole("checkbox", { name: /PLA Basic.*PLA.*1.*2/ });
+    await userEvent.selectOptions(profile(), "textured");
+    await userEvent.click(mapping());
+    expect(accept()).toBeEnabled();
+    await offline(view);
+    const retry = () => dialog.getByRole("button", { name: "Retry" });
+    await dialog.findByRole("button", { name: "Retry" });
+    return { view, dialog, engine, profile, mapping, accept, retry };
+  }
+  it.each([true, false])(
+    "preserves an acknowledged color mapping while its selected engine is offline",
+    async (first) => {
+      const { view, dialog, profile, mapping, accept, retry } = await mappedProject(first);
+      expect(screen.queryByText("Use current presets")).toBeNull();
+      expect(profile()).toBeEnabled();
+      expect(profile()).toHaveValue("textured");
+      expect(mapping()).toBeChecked();
+      expect(accept()).toBeDisabled();
+      expect(dialog.getByRole("button", { name: "Open geometry only" })).toBeDisabled();
+      const pending = Promise.withResolvers<Response>();
+      const healthy = json(colors);
+      try {
+        view.route({ [providers]: online(), [profiles]: () => pending.promise });
+        await userEvent.click(retry());
+        await waitFor(() =>
+          expect(view.client.getQueryState(profileKey)?.fetchStatus).toBe("fetching"),
+        );
+        expect(accept()).toBeDisabled();
+        expect(mapping()).toBeChecked();
+      } finally {
+        await act(async () => {
+          pending.resolve(healthy);
+          await pending.promise;
+        });
+      }
+      await waitFor(() => expect(accept()).toBeEnabled());
+      expect(profile()).toHaveValue("textured");
+      expect(mapping()).toBeChecked();
+      await userEvent.click(accept());
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+      await userEvent.click(button("Validate"));
+      await screen.findByText("Configuration validated");
+      expect(JSON.parse(view.requestsWithMethod("POST")[0].body).configuration).toMatchObject({
+        engine_id: desk.id,
+        provider_sha256: desk.provider_sha256,
+        profile_id: textured.id,
+        profile_sha256: textured.sha256,
+        filaments: [
+          { color: "#AA2233", profile_id: "textured" },
+          { color: "#118877", profile_id: "textured" },
+        ],
+      });
+    },
+  );
+  it("keeps the approved mapping through a failed profile recovery", async () => {
+    const { view, dialog, profile, mapping, accept, retry } = await mappedProject();
+    view.route({ [providers]: online(), [profiles]: json({ detail: "slicing_unavailable" }, 503) });
+    await userEvent.click(retry());
+    await dialog.findByText("Couldn’t refresh engines and profiles. You can keep editing.");
+    expect(profile()).toHaveValue("textured");
+    expect(mapping()).toBeChecked();
+    expect(accept()).toBeDisabled();
+    view.route({ [profiles]: json(colors) });
+    await userEvent.click(retry());
+    await waitFor(() => expect(accept()).toBeEnabled());
+    expect(mapping()).toBeChecked();
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("requires a fresh material choice after the recovered profile changes", async () => {
+    const { view, dialog, profile, mapping, accept, retry } = await mappedProject();
+    const changed = { ...textured, sha256: "f".repeat(64) };
+    view.route({ [providers]: online(), [profiles]: json({ ...colors, profiles: [changed] }) });
+    await userEvent.click(retry());
+    await waitFor(() => expect(profile()).toHaveDisplayValue("Unavailable"));
+    expect(dialog.queryByRole("button", { name: "Open project" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "Open geometry only" })).toBeNull();
+    await userEvent.selectOptions(profile(), "textured");
+    expect(mapping()).not.toBeChecked();
+    expect(accept()).toBeDisabled();
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("refuses a substituted project provider during reconnection", async () => {
+    const { view, dialog, engine, retry } = await mappedProject();
+    const substitute = { ...desk, provider_sha256: "f".repeat(64) };
+    view.route({ [providers]: json({ enabled: true, engines: [substitute, native] }) });
+    await userEvent.click(retry());
+    await waitFor(() => expect(dialog.queryByRole("button", { name: "Open project" })).toBeNull());
+    expect(engine()).toHaveDisplayValue("Unavailable");
+    await userEvent.selectOptions(engine(), native.id);
+    expect(await dialog.findByRole("button", { name: "Open geometry only" })).toBeEnabled();
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("lets a project leave an unavailable initial engine", async () => {
+    const { view, dialog, engine, mapping, accept } = await mappedProject(true);
+    await userEvent.selectOptions(engine(), native.id);
+    await dialog.findByRole("checkbox", { name: /PLA Basic.*PLA.*1.*2/ });
+    expect(mapping()).not.toBeChecked();
+    expect(accept()).toBeDisabled();
+    await userEvent.click(mapping());
+    expect(accept()).toBeEnabled();
     expect(view.requestsWithMethod("POST")).toHaveLength(0);
   });
 });

@@ -21,8 +21,8 @@ def model_for(
     blob_hash: str,
     name: str,
     home: Callable[[], Collection | None],
-) -> Model:
-    """The Model these bytes belong to, filed at *home* if it has no Collection.
+) -> tuple[Model, bool]:
+    """The Model these bytes belong to, and whether this attempt created it.
 
     Bytes the catalog already knows join their Model, which keeps the
     Collection it has.
@@ -41,7 +41,7 @@ def model_for(
             session.add(model)
             session.commit()
             session.refresh(model)
-    return model
+    return model, created
 
 
 def reindex_changed(
@@ -50,6 +50,8 @@ def reindex_changed(
     read_path: Path,
     size: int,
     mtime: float | None,
+    *,
+    prepare: Callable[[str], bool] | None = None,
 ) -> bool:
     """Refresh an indexed file whose source markers changed, or are overdue.
 
@@ -60,6 +62,9 @@ def reindex_changed(
     """
     new_hash = sha256_file(read_path)
     changed = new_hash != file_row.sha256
+    if prepare is not None and not prepare(new_hash):
+        session.rollback()
+        return False
     file_row.size_bytes = size
     file_row.source_mtime = mtime
     file_row.source_verified_at = utcnow()

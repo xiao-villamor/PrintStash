@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
+from app.db import revision_choices
 from app.db.models import (
     SUFFIX_TO_FILE_TYPE,
     Collection,
@@ -19,16 +21,18 @@ from app.db.models import (
     FileRevisionStatus,
     FileType,
 )
+from app.db.session import SessionFactory
 from app.db.transactions import begin_write
 from app.modules.ingestion.ingestion import (
     ArtifactCommand,
+    ArtifactCommitUncertain,
     ExternalIndexed,
-    Revision,
     SourceDesign,
     persist_artifact,
 )
-from app.modules.library.source_tombstones import prepare_trial_move
-from app.modules.storage.hashing import sha256_file, sha256_stream
+from app.modules.ingestion.unused_models import withdrawn_on_failure
+from app.modules.library.source_tombstones import prepare_trial_move, reserve_trial_copy
+from app.modules.storage.hashing import sha256_stream
 
 from ..linked_files import follow_moved_models, move_linked_file
 from ..root_binding import ExternalRootBindingError
@@ -44,9 +48,10 @@ def index_mounted_file(
     library: ExternalLibrary,
     entry: PinnedFile,
     *,
+    session_factory: SessionFactory,
+    tree: PinnedTree,
     read_path: Path,
     homes: ScanHomes,
-    trial_digests: frozenset[str],
     blob_hash: str | None = None,
 ) -> None:
     """Index a not-yet-known on-disk file as an external (in-place) artifact.
@@ -63,9 +68,8 @@ def index_mounted_file(
     root = Path(library.root_path).expanduser().resolve(strict=False)
     if root not in source_path.parents:
         raise ExternalRootBindingError("mismatch", "path_outside_library_root")
-    digest = blob_hash if blob_hash is not None else sha256_file(read_path)
+    digest = blob_hash if blob_hash is not None else _read_digest(read_path, entry)
     file_type = SUFFIX_TO_FILE_TYPE[source_path.suffix.lower()]
-    trial = file_type == FileType.GCODE and digest in trial_digests
 
     def home() -> Collection | None:
         folder = collection_path_for(session, library, source_path)
@@ -75,31 +79,80 @@ def index_mounted_file(
             return session.get(Collection, library.target_collection_id)
         return homes.mirrored(session, folder)
 
-    persist_artifact(
-        session,
-        ArtifactCommand(
-            model=model_for(
-                session, blob_hash=digest, name=source_path.stem, home=home
-            ),
-            staged_path=source_path,
-            original_filename=source_path.name,
-            file_type=file_type,
-            revision=Revision(
-                status=FileRevisionStatus.NEEDS_TEST, manual_promotion_only=True
-            )
-            if trial
-            else Revision(),
-            blob_hash=digest,
-            design=SourceDesign(digest),
-            destination=ExternalIndexed(
-                entry.path,
-                library_id,
-                source_key=entry.key,
-                verified_at=utcnow(),
-                source_mtime=entry.mtime,
-            ),
-        ),
+    def verify_source(_session: Session, _row: File) -> None:
+        tree.verify_file(entry)
+
+    model, created = model_for(
+        session, blob_hash=digest, name=source_path.stem, home=home
     )
+    with (
+        withdrawn_on_failure(
+            session, session_factory, model, keep_on=ArtifactCommitUncertain
+        )
+        if created
+        else nullcontext()
+    ):
+        persist_artifact(
+            session,
+            ArtifactCommand(
+                model=model,
+                staged_path=read_path,
+                on_recorded=verify_source,
+                original_filename=source_path.name,
+                file_type=file_type,
+                blob_hash=digest,
+                design=SourceDesign(digest),
+                destination=ExternalIndexed(
+                    entry.path,
+                    library_id,
+                    source_key=entry.key,
+                    verified_at=utcnow(),
+                    source_mtime=entry.mtime,
+                ),
+            ),
+            session_factory=session_factory,
+        )
+
+
+def prepare_gcode_refresh(
+    session: Session, tree: PinnedTree, entry: PinnedFile, file: File, digest: str
+) -> bool:
+    """An earlier choice cannot authorize the new bytes of a trial."""
+    old_digest, model_id = file.sha256, file.model_id
+    if old_digest == digest:
+        tree.verify_file(entry)
+        return True
+    library_id, source_key = file.external_library_id, file.source_key
+    if not revision_choices.lock_live_model(session, model_id):
+        return False
+    current = session.get(File, file.id, populate_existing=True, with_for_update=True)
+    if (
+        current is None
+        or file.model_id != model_id
+        or file.deleted_at is not None
+        or file.external_library_id != library_id
+        or file.source_key != source_key
+        or file.path != entry.path
+        or file.sha256 != old_digest
+        or file.file_type != FileType.GCODE
+    ):
+        return False
+    if not file.manual_promotion_only:
+        if library_id is None or source_key not in (None, entry.key):
+            raise ValueError("external_source_key_mismatch")
+        key = reserve_trial_copy(session, library_id, entry.key, digest)
+        if key is not None:
+            file.source_key = entry.key
+            file.ingestion_key = key
+            file.manual_promotion_only = True
+    if file.manual_promotion_only:
+        file.revision_status = FileRevisionStatus.NEEDS_TEST
+        if file.is_recommended:
+            file.is_recommended = False
+            session.flush()
+            revision_choices.repair_recommendation(session, model_id)
+    tree.verify_file(entry)
+    return True
 
 
 @dataclass
@@ -113,14 +166,19 @@ class Moves:
     hashes: dict[str, str] = field(default_factory=dict)
 
 
-def _move_digest(tree: PinnedTree, entry: PinnedFile) -> str:
-    with open_pinned_file(tree, entry) as path, path.open("rb") as stream:
+def _read_digest(path: Path, entry: PinnedFile) -> str:
+    with path.open("rb") as stream:
 
         def check_size() -> None:
             if stream.tell() > entry.size:
                 raise ExternalRootBindingError("mismatch", "external_file_changed")
 
         return sha256_stream(stream, on_chunk=check_size)
+
+
+def _move_digest(tree: PinnedTree, entry: PinnedFile) -> str:
+    with open_pinned_file(tree, entry) as path:
+        return _read_digest(path, entry)
 
 
 def find_moves(
@@ -166,7 +224,7 @@ def _moving_file(
     tree: PinnedTree,
     entry: PinnedFile,
 ) -> File | None:
-    if not record.manual_promotion_only:
+    if not record.manual_promotion_only and record.file_type != FileType.GCODE:
         return session.get(File, record.id)
     begin_write(session, immediate=True)
     row = session.exec(
@@ -177,7 +235,8 @@ def _moving_file(
             File.external_library_id == library.id,
             File.path == record.path,
             col(File.is_external).is_(True),
-            col(File.manual_promotion_only).is_(True),
+            File.file_type == record.file_type,
+            col(File.manual_promotion_only).is_(record.manual_promotion_only),
             File.ingestion_key == record.ingestion_key,
             File.source_key == record.source_key,
             File.sha256 == record.sha256,
@@ -195,7 +254,7 @@ def _moving_file(
     return None
 
 
-def _verified_trial(
+def _verified_move(
     tree: PinnedTree, entry: PinnedFile, digest: str
 ) -> PinnedFile | None:
     """Rehash a touched candidate once, before taking the database writer."""
@@ -225,8 +284,8 @@ def apply_moves(
     for path, record in moves.files.items():
         entry = tree.files[path]
         del indexed[record.path]
-        if record.manual_promotion_only:
-            verified = _verified_trial(tree, entry, record.sha256)
+        if record.manual_promotion_only or record.file_type == FileType.GCODE:
+            verified = _verified_move(tree, entry, record.sha256)
             if verified is None:
                 continue
             entry = verified

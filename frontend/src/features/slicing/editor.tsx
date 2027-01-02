@@ -139,10 +139,15 @@ function useProjectDraft({
 }: Props) {
   const recover = previous && installedEngine([engine], previous.engine) ? previous : null;
   const [profile, setProfile] = useState(
-    recover?.profile ??
+    () =>
+      recover?.profile ??
       replay?.plan.profile ??
       initialBook?.profile ??
       initialProfile ??
+      (previous &&
+        catalog.profiles.find(
+          (item) => item.id === previous.profile.id && item.sha256 === previous.profile.sha256,
+        )) ??
       catalog.profiles[0],
   );
   const [target, setTarget] = useState(() => recover?.target ?? restoredTarget(replay));
@@ -153,12 +158,12 @@ function useProjectDraft({
   );
   const [book, setBook] = useState(() => {
     if (recover) return recover.book;
-    if (previous)
-      return changeProcess(
-        clearPrinterSupplies(previous.book),
-        previous.profile.defaults,
-        profile.defaults,
-      );
+    if (previous) {
+      const cleared = clearPrinterSupplies(previous.book);
+      return previous.profile.id === profile.id && previous.profile.sha256 === profile.sha256
+        ? resetResults(cleared)
+        : changeProcess(cleared, previous.profile.defaults, profile.defaults);
+    }
     return initialBook?.book ?? createBook(pieces, profile.defaults, replay);
   });
   return { profile, setProfile, target, setTarget, spoolId, setSpoolId, book, setBook };
@@ -188,7 +193,7 @@ function useEditor(props: Props) {
   const currentEngine = installedEngine(engines, engine);
   const parts = usePartTools(currentEngine ?? engine, catalog, profile, book, target, spoolId);
   const live =
-    !!currentEngine &&
+    Boolean(currentEngine || props.catalogFailure?.kind === "offline") &&
     catalog.profiles.some((item) => item.id === profile.id && item.sha256 === profile.sha256);
   const { stale: staleTarget } = materialOptions(catalog, profile, target, spoolId);
   const profileReady = live && !props.catalogFailure && !staleTarget;
@@ -293,7 +298,7 @@ function useEditor(props: Props) {
     mixed,
     download,
     sourceName,
-    notice,
+    notice: reviewing ? null : notice,
     bed,
     layout,
     profile,

@@ -10,16 +10,23 @@ import type { SliceText } from "./text";
 
 export function EngineRefreshFailure({
   text,
-  failure: { error, onRetry, retrying },
+  failure,
 }: {
   text: SliceText;
   failure: CatalogFailure;
 }) {
+  const { error, onRetry, retrying } = failure;
   const denied = error instanceof ApiError && (error.status === 401 || error.status === 403);
   return (
     <ErrorState
       layout="inline"
-      message={denied ? userMessage(error) : text("refreshFailed")}
+      message={
+        denied
+          ? userMessage(error)
+          : failure.kind === "offline"
+            ? text("engineOfflineDraft", { name: failure.name })
+            : text("refreshFailed")
+      }
       onRetry={onRetry}
       retrying={retrying}
     />

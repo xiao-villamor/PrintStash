@@ -90,6 +90,7 @@ function open(options: OpenOptions = {}) {
       status={replay}
       engine={provider}
       engines={[provider]}
+      catalogFailure={null}
       catalog={{
         ...sliceCatalog,
         printers: options.printers ?? sliceCatalog.printers,

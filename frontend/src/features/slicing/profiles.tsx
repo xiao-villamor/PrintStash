@@ -197,6 +197,8 @@ export function Profiles({
   const models = selected?.profiles ?? [profile];
   const nozzles = models.filter((item) => item.nozzle_mm === profile.nozzle_mm);
   const filaments = nozzles.filter((item) => item.filament === profile.filament);
+  const online = engines.some((item) => item.id === engine.id);
+  const switchable = engines.length > (online ? 1 : 0);
   const engineName = (item: SlicingEngine) =>
     item.label && item.execution
       ? `${engineDisplayLabel(engines, item)} · ${text(item.execution)}`
@@ -225,18 +227,18 @@ export function Profiles({
     <InspectorSection
       title={text("profile")}
       actions={
-        engines.length === 1 ? (
+        !switchable ? (
           <span className="text-xs text-muted-foreground">{engineName(engine)}</span>
         ) : undefined
       }
     >
       <div className="[&>dl]:divide-y-0 [&>dl>div]:px-1 [&>dl>div]:py-1">
         <PropertyList>
-          {engines.length > 1 && (
+          {switchable && (
             <PropertyRow label={text("engine")}>
               <Options
                 label={text("engine")}
-                value={engine.id}
+                value={online ? engine.id : null}
                 options={new Map(engines.map((item) => [item.id, engineName(item)]))}
                 change={onEngine}
               />

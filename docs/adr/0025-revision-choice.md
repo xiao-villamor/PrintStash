@@ -40,10 +40,18 @@ An unreserved path can hold an independent copy of a trial, or a rename
 that happened while the original was in Trash. A digest match within the
 same mount carries forward the review requirement, including for a pending
 write. It cannot establish the original slice ID or Design Version.
-[Discovery](../../backend/app/modules/sources/external_library/mounted_files.py)
-therefore indexes an unmatched copy as **Needs test** with manual promotion.
-It leaves the original Revision untouched. Other mounts have independent
-review histories.
+[Ingestion](../../backend/app/modules/ingestion/ingestion.py) checks for a
+match after classifying the filename, including `.gcode.3mf`. It shares a
+lock on the Library with the operation that reserves a pending write. A scan
+that began earlier can then see a trial saved during comparison. The check,
+the copy's independent identity and the reservation for its first name commit
+with the **Needs test** Revision. Other mounts have independent review histories.
+
+[Refreshing an existing path](../../backend/app/modules/sources/external_library/mounted_files.py)
+can also reveal trial bytes. Under the Model lock, the scan withdraws any
+recommendation for the previous contents before recording the new digest.
+A rename can carry a recommendation only while the file still matches the
+bytes compared by the scan.
 
 Moving a Model to Trash and restoring it only changes discovery for live
 Artifacts that follow the Model. A separately deleted Revision stays in

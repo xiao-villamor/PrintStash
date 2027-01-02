@@ -219,6 +219,41 @@ class TestUserActsDuringTheScan:
         external_library.scan_library(library.id)
         return library
 
+    def test_a_changed_move_cannot_carry_a_recommendation_to_trial_bytes(
+        self, nas: Path, db_session: Session, library: ExternalLibrary, monkeypatch
+    ) -> None:
+        assert library.id is not None
+        files = {f.original_filename: f for f in external_files(db_session)}
+        original, trial = files["a.gcode"], files["b.gcode"]
+        assert original.is_recommended
+        trial.is_recommended = False
+        trial.manual_promotion_only = True
+        db_session.commit()
+        target = (nas / "a.gcode").rename(nas / "renamed.gcode")
+        compare = mounted_scan.compare_with_catalog
+
+        def overwrite_after_comparison(*args, **kwargs):
+            changes = compare(*args, **kwargs)
+            assert changes.moves.files[str(target)].id == original.id
+            stamp = target.stat()
+            target.write_bytes((nas / "b.gcode").read_bytes())
+            assert target.stat().st_size == stamp.st_size
+            os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            return changes
+
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                mounted_scan, "compare_with_catalog", overwrite_after_comparison
+            )
+            summary = external_library.scan_library(library.id)
+
+        assert not summary["errors"] and summary["moved"] == 0
+        assert not any(row.path == str(target) for row in external_files(db_session))
+        assert external_library.scan_library(library.id)["added"] == 1
+        found = db_session.exec(select(File).where(File.path == str(target))).one()
+        assert found.sha256 == trial.sha256
+        assert found.manual_promotion_only and not found.is_recommended
+
     def test_a_model_trashed_during_the_scan_stays_trashed(
         self, nas: Path, db_session: Session, disturbed, library: ExternalLibrary
     ) -> None:

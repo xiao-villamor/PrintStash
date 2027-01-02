@@ -553,11 +553,12 @@ class TestSave:
         assert hashlib.sha256(path.read_bytes()).hexdigest() == preview.result.sha256
 
     @pytest.mark.parametrize("state", ["live", "trashed", "pending"])
+    @pytest.mark.parametrize("filename", ["export.gcode", "export.gcode.3mf"])
     def test_discovery_of_matching_trial_bytes_requires_review(
-        self, db_session, mounted_preview, state
+        self, db_session, mounted_preview, state, filename
     ):
         actor, preview, library, root = mounted_preview
-        copy = root / "export.gcode"
+        copy = root / filename
         trial = None
         if state == "pending":
             chunks, _ = service.open_download(db_session, actor, preview.id)
@@ -588,6 +589,7 @@ class TestSave:
         assert summary["added"] == 1
         db_session.expire_all()
         found = db_session.exec(select(File).where(File.path == str(copy))).one()
+        assert found.file_type == FileType.GCODE
         assert not found.is_recommended
         assert found.manual_promotion_only
         assert found.revision_status == FileRevisionStatus.NEEDS_TEST
@@ -627,6 +629,77 @@ class TestSave:
         found = db_session.exec(select(File).where(File.path == str(source))).one()
         assert found.is_recommended
         assert not found.manual_promotion_only
+
+    def test_discovery_rechecks_a_trial_saved_during_comparison(
+        self, db_session, mounted_preview, monkeypatch
+    ):
+        actor, preview, library, root = mounted_preview
+        copy = root / "export.gcode"
+        chunks, _ = service.open_download(db_session, actor, preview.id)
+        copy.write_bytes(b"".join(chunks))
+        db_session.commit()
+        compare = mounted_scan.compare_with_catalog
+
+        def save_after_comparison(*args, **kwargs):
+            changes = compare(*args, **kwargs)
+            revisions.save(db_session, actor, preview.id)
+            return changes
+
+        monkeypatch.setattr(mounted_scan, "compare_with_catalog", save_after_comparison)
+        summary = external_library.scan_library(library.id)
+        assert not summary["errors"] and summary["added"] == 1
+        db_session.expire_all()
+        found = db_session.exec(select(File).where(File.path == str(copy))).one()
+        assert not found.is_recommended
+        assert found.manual_promotion_only
+        assert found.revision_status == FileRevisionStatus.NEEDS_TEST
+
+    def test_a_discovered_copy_keeps_its_own_reservations(
+        self, db_session, mounted_preview
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        original = Path(trial.path)
+        first, middle, last = (root / f"{n}.gcode" for n in range(3))
+        shutil.copyfile(original, first)
+        assert external_library.scan_library(library.id)["added"] == 1
+        copy = db_session.exec(select(File).where(File.path == str(first))).one()
+        for path in (middle, last, middle, first):
+            Path(copy.path).rename(path)
+            summary = external_library.scan_library(library.id)
+            assert not summary["errors"] and summary["moved"] == 1
+            db_session.refresh(copy)
+            assert Path(copy.path) == path and copy.deleted_at is None
+            assert copy.manual_promotion_only and not copy.is_recommended
+            assert _guard(db_session, copy).reason == "manual_revision"
+        db_session.refresh(trial)
+        assert copy.ingestion_key and copy.ingestion_key != trial.ingestion_key
+        assert Path(trial.path) == original and trial.deleted_at is None
+
+    @pytest.mark.parametrize("legacy", [False, True])
+    def test_refresh_of_ordinary_gcode_recognizes_trial_bytes(
+        self, db_session, mounted_preview, legacy
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        path = root / "previous.gcode"
+        path.write_bytes(b"G1 X1\n")
+        assert external_library.scan_library(library.id)["added"] == 1
+        copy = db_session.exec(select(File).where(File.path == str(path))).one()
+        assert copy.is_recommended
+        if legacy:
+            copy.source_key = None
+            db_session.commit()
+        shutil.copyfile(trial.path, path)
+        assert external_library.scan_library(library.id)["updated"] == 1
+        db_session.refresh(copy)
+        assert copy.sha256 == trial.sha256 and copy.source_key == path.name
+        assert copy.manual_promotion_only and not copy.is_recommended
+        assert copy.revision_status == FileRevisionStatus.NEEDS_TEST
+        assert copy.ingestion_key and copy.ingestion_key != trial.ingestion_key
+        assert _guard(db_session, copy).reason == "manual_revision"
 
     def test_removal_keeps_external_experiments_out_of_discovery(
         self, db_session, mounted_preview
@@ -1294,3 +1367,115 @@ class TestSave:
         assert other.reason == reason
         assert other.sha256 == "d" * 64
         assert other.cleared_at is None
+
+    @pytest.fixture
+    def unmatched_trial(self, db_session, mounted_preview):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        data = Path(trial.path).read_bytes()
+        absent = root / "gone.gcode"
+        absent.write_bytes(b"A" * len(data))
+        assert external_library.scan_library(library.id)["added"] == 1
+        previous = db_session.exec(select(File).where(File.path == str(absent))).one()
+        absent.unlink()
+        candidate = root / "incoming" / "new.gcode"
+        candidate.parent.mkdir()
+        candidate.write_bytes(b"B" * len(data))
+        return library.id, trial, candidate, previous.id
+
+    @pytest.mark.parametrize("when", ["comparison", "insert"])
+    @pytest.mark.parametrize("change", ["directory", "rewrite", "root"])
+    def test_an_unmatched_file_cannot_publish_stale_trial_bytes(
+        self, db_session, unmatched_trial, monkeypatch, change, when
+    ):
+        library_id, trial, candidate, _ = unmatched_trial
+        compare = mounted_scan.compare_with_catalog
+        actual = Path(trial.path).read_bytes()
+        root = candidate.parents[1]
+        detached = root.parent / "detached"
+        initial = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        assert initial != trial.sha256
+        replaced = []
+        models = set(db_session.exec(select(Model.id)))
+
+        def replace_content():
+            stamp = candidate.stat()
+            if change == "directory":
+                candidate.parent.rename(detached)
+                candidate.parent.mkdir()
+            elif change == "root":
+                root.rename(detached)
+                shutil.copytree(detached, root)
+            candidate.write_bytes(actual)
+            os.utime(candidate, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            if change == "rewrite":
+                assert candidate.stat().st_ino == stamp.st_ino
+            replaced.append(candidate)
+
+        def compare_then_replace(*args, **kwargs):
+            changes = compare(*args, **kwargs)
+            assert str(candidate) not in changes.moves.files
+            assert changes.moves.hashes[str(candidate)] == initial
+            if when == "comparison":
+                replace_content()
+            return changes
+
+        def inserted(_mapper, _connection, row):
+            if row.path == str(candidate) and when == "insert":
+                replace_content()
+
+        event.listen(File, "after_insert", inserted)
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    mounted_scan, "compare_with_catalog", compare_then_replace
+                )
+                summary = external_library.scan_library(library_id)
+        finally:
+            event.remove(File, "after_insert", inserted)
+
+        assert replaced == [candidate]
+        lookup = select(File).where(File.path == str(candidate))
+        db_session.expire_all()
+        stale = db_session.exec(lookup).all()
+        assert not [row.id for row in stale if row.is_recommended]
+        assert not stale
+        assert set(db_session.exec(select(Model.id))) == models
+        assert summary["added"] == 0
+        assert summary["aborted"] == (change == "root")
+        reason = (
+            "root_changed_during_scan"
+            if change == "root" and when == "comparison"
+            else "external_file_changed"
+        )
+        assert summary["errors"] == [f"{candidate}: {reason}"]
+
+        if change == "root":
+            root.rename(root.parent / "replacement")
+            detached.rename(root)
+            candidate.write_bytes(actual)
+        summary = external_library.scan_library(library_id)
+        assert not summary["errors"] and summary["added"] == 1
+        db_session.expire_all()
+        found = db_session.exec(lookup).one()
+        assert found.sha256 == trial.sha256
+        assert found.id != trial.id
+        assert found.manual_promotion_only and not found.is_recommended
+
+    def test_an_unmatched_file_reuses_its_verified_comparison_digest(
+        self, db_session, unmatched_trial, monkeypatch
+    ):
+        library_id, _, candidate, previous_id = unmatched_trial
+        expected = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        digest = Mock(wraps=mounted_files.sha256_stream)
+        monkeypatch.setattr(mounted_files, "sha256_stream", digest)
+
+        summary = external_library.scan_library(library_id)
+
+        db_session.expire_all()
+        found = db_session.exec(select(File).where(File.path == str(candidate))).one()
+        assert summary["added"] == 1 and not summary["errors"]
+        assert found.id != previous_id
+        assert found.sha256 == expected
+        assert digest.call_count == 1

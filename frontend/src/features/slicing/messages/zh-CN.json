@@ -431,5 +431,6 @@
   "attributedStl": "此 STL 包含颜色或面属性",
   "reviewAssignMaterial": "将未分配的槽位（{slots}）设为 {filament}（{material}）。",
   "partsChanged": "此打印板上的零件已更改。",
-  "refreshFailed": "无法刷新引擎和配置。你仍可继续编辑。"
+  "refreshFailed": "无法刷新引擎和配置。你仍可继续编辑。",
+  "engineOfflineDraft": "{name} 已离线。你仍可继续编辑。"
 }

@@ -35,6 +35,7 @@ from app.core.cancellation import OperationCancelled, checkpoint
 from app.core.errors import OperationError
 from app.core.logging import get_logger
 from app.core.time import utcnow
+from app.db import revision_choices
 from app.db.models import (
     ArchiveMember,
     ArtifactMaterialRequirement,
@@ -72,6 +73,7 @@ from app.modules.ingestion.unused_models import withdrawn_on_failure
 from app.modules.library import design_versions
 from app.modules.library.design_versions import SourceDesign
 from app.modules.library.restore_destination import restore_destination
+from app.modules.library.source_tombstones import reserve_trial_copy
 from app.modules.library.volume_metadata import incoming_volume
 from app.modules.storage import storage
 from app.modules.storage.hashing import sha256_file
@@ -699,32 +701,25 @@ def _record(
     destination = command.destination
     external = not isinstance(destination, VaultDestination)
     revision = command.revision
-    is_recommended = revision.is_recommended
+    ingestion_key = command.ingestion_key
+    if (
+        command.file_type == FileType.GCODE
+        and isinstance(destination, ExternalIndexed)
+        and not isinstance(destination, ExternalArchived)
+    ):
+        copy_key = reserve_trial_copy(
+            session, destination.library_id, destination.source_key, command.blob_hash
+        )
+        if copy_key is not None:
+            revision = Revision(
+                status=FileRevisionStatus.NEEDS_TEST, manual_promotion_only=True
+            )
+            ingestion_key = copy_key
     design_version = design_versions.place_artifact(
         session, model_id, command.design, command.file_type
     )
     assert design_version.id is not None
     _refuse_present_bytes(session, command, model_id, design_version.id)
-    if command.file_type == FileType.GCODE:
-        recommended_rows = session.exec(
-            select(File).where(
-                File.design_version_id == design_version.id,
-                File.file_type == FileType.GCODE,
-                File.is_recommended == True,  # noqa: E712
-                live(File),
-            )
-        ).all()
-        if is_recommended:
-            # Clear first and flush before inserting the replacement so the
-            # partial unique index is never transiently violated.
-            for recommended in recommended_rows:
-                recommended.is_recommended = False
-                session.add(recommended)
-            if recommended_rows:
-                session.flush()
-        else:
-            is_recommended = revision.can_recommend_first and not recommended_rows
-
     file_row = File(
         model_id=model_id,
         design_version_id=design_version.id,
@@ -737,15 +732,22 @@ def _record(
         revision_label=revision.label,
         revision_status=revision.status,
         revision_notes=revision.notes,
-        is_recommended=is_recommended,
+        is_recommended=revision.is_recommended,
         manual_promotion_only=revision.manual_promotion_only,
         is_external=external,
         external_library_id=None
         if isinstance(destination, VaultDestination)
         else destination.library_id,
         source_mtime=published.source_mtime,
-        ingestion_key=command.ingestion_key,
+        ingestion_key=ingestion_key,
     )
+    if command.file_type == FileType.GCODE:
+        if revision.is_recommended:
+            revision_choices.recommend(session, file_row)
+        elif revision.can_recommend_first:
+            file_row.is_recommended = not revision_choices.has_recommendation(
+                session, file_row
+            )
     if isinstance(destination, ExternalIndexed):
         file_row.source_key = destination.source_key
         file_row.source_etag = destination.source_etag

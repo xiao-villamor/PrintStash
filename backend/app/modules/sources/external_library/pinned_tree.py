@@ -73,8 +73,11 @@ class PinnedTree:
     directories: dict[tuple[str, ...], tuple[int, int]] = field(default_factory=dict)
     _parent: tuple[tuple[str, ...], int] | None = None
 
-    def parent_fd(self, parent: tuple[str, ...]) -> int:
+    def parent_fd(self, parent: tuple[str, ...], *, fresh: bool = False) -> int:
         """A descriptor for the walked directory ``parent`` (cached: one)."""
+        if fresh:
+            self._release_parent()
+            self.assert_root_unchanged(self.root_path)
         if not parent:
             return self.root_fd
         if self._parent is not None and self._parent[0] == parent:
@@ -104,17 +107,21 @@ class PinnedTree:
 
     def current_file(self, entry: PinnedFile) -> PinnedFile | None:
         """Check the name again from the root, never through a detached parent."""
-        self._release_parent()
         try:
-            self.assert_root_unchanged(self.root_path)
             info = os.stat(
-                entry.name, dir_fd=self.parent_fd(entry.parent), follow_symlinks=False
+                entry.name,
+                dir_fd=self.parent_fd(entry.parent, fresh=True),
+                follow_symlinks=False,
             )
         except OSError, ExternalRootBindingError:
             return None
         if not entry.matches_file(info):
             return None
         return replace(entry, mtime=info.st_mtime, ctime_ns=info.st_ctime_ns)
+
+    def verify_file(self, entry: PinnedFile) -> None:
+        if self.current_file(entry) != entry:
+            raise ExternalRootBindingError("mismatch", "external_file_changed")
 
     def assert_root_unchanged(self, root: Path) -> None:
         """Refuse a root path that no longer names the directory walked.
@@ -235,16 +242,22 @@ def _descriptor_path(fd: int) -> Path:
 
 
 @contextmanager
-def open_pinned_file(tree: PinnedTree, entry: PinnedFile) -> Generator[Path]:
+def open_pinned_file(
+    tree: PinnedTree, entry: PinnedFile, *, fresh: bool = False
+) -> Generator[Path]:
     """Pin the walked file, refusing one that changed; yields a path to it."""
     fd = os.open(
         entry.name,
         os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
-        dir_fd=tree.parent_fd(entry.parent),
+        dir_fd=tree.parent_fd(entry.parent, fresh=fresh),
     )
     try:
         stat_result = os.fstat(fd)
-        if not entry.matches_file(stat_result) or stat_result.st_mtime != entry.mtime:
+        if (
+            not entry.matches_file(stat_result)
+            or stat_result.st_mtime != entry.mtime
+            or (fresh and stat_result.st_ctime_ns != entry.ctime_ns)
+        ):
             raise ExternalRootBindingError("mismatch", "external_file_changed")
         yield _descriptor_path(fd)
     finally:

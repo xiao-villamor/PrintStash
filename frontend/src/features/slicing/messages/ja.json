@@ -431,5 +431,6 @@
   "attributedStl": "この STL には色や面の属性が含まれています",
   "reviewAssignMaterial": "未割り当てのスロット（{slots}）に {filament}（{material}）を使用する。",
   "partsChanged": "このプレート上のパーツが変更されました。",
-  "refreshFailed": "エンジンとプロファイルを更新できませんでした。編集は続けられます。"
+  "refreshFailed": "エンジンとプロファイルを更新できませんでした。編集は続けられます。",
+  "engineOfflineDraft": "{name} はオフラインです。編集は続けられます。"
 }

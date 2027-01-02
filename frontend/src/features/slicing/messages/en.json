@@ -431,5 +431,6 @@
   "attributedStl": "This STL contains color or face data",
   "reviewAssignMaterial": "Use {filament} ({material}) for unassigned slots {slots}.",
   "partsChanged": "The parts on this plate changed.",
-  "refreshFailed": "Couldn’t refresh engines and profiles. You can keep editing."
+  "refreshFailed": "Couldn’t refresh engines and profiles. You can keep editing.",
+  "engineOfflineDraft": "{name} is offline. You can keep editing."
 }

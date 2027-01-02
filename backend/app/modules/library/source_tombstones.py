@@ -9,13 +9,21 @@ from dataclasses import dataclass
 from itertools import batched
 from pathlib import Path
 from typing import Iterable
+from uuid import uuid4
 
 from sqlalchemy import and_, or_, tuple_
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
-from app.db.models import ExternalLibrary, ExternalLibraryTombstone, File, Model
+from app.db.models import (
+    ExternalLibrary,
+    ExternalLibraryTombstone,
+    File,
+    LibrarySourceKind,
+    Model,
+)
 from app.db.scopes import live
+from app.db.transactions import begin_write
 from app.modules.administration.audit import insert_audited_rows
 
 _BATCH = 500
@@ -53,6 +61,8 @@ class PendingWriteback:
         )
 
     def reserve(self, session: Session) -> None:
+        if _lock_library(session, self.library_id) != LibrarySourceKind.MOUNTED:
+            raise ValueError("remote_writeback_disabled")
         row = _lock_key(session, self.library_id, self.source_key)
         if row is None:
             session.add(
@@ -78,18 +88,64 @@ class PendingWriteback:
         row.reason = _MANUAL_REVISION
 
 
-def protects_trial(reason: str) -> bool:
-    return reason in {"pending_writeback", _MANUAL_REVISION} or reason.startswith(
-        "moved:"
+def _lock_library(session: Session, library_id: int) -> LibrarySourceKind:
+    """Serialize review eligibility with the first publication of a new digest."""
+    begin_write(session, immediate=True)
+    kind = session.exec(
+        select(ExternalLibrary.source_kind)
+        .where(ExternalLibrary.id == library_id)
+        .with_for_update()
+    ).one()
+    return LibrarySourceKind(kind)
+
+
+def _has_trial(session: Session, library_id: int, digest: str) -> bool:
+    saved = select(File.id).where(
+        File.external_library_id == library_id,
+        File.sha256 == digest,
+        col(File.manual_promotion_only).is_(True),
     )
+    reason = col(ExternalLibraryTombstone.reason)
+    reserved = select(ExternalLibraryTombstone.id).where(
+        ExternalLibraryTombstone.library_id == library_id,
+        ExternalLibraryTombstone.sha256 == digest,
+        col(ExternalLibraryTombstone.cleared_at).is_(None),
+        or_(
+            reason.in_(("pending_writeback", _MANUAL_REVISION)),
+            reason.like("moved:%"),
+            reason.like("copy:%"),
+        ),
+    )
+    return session.exec(select(or_(saved.exists(), reserved.exists()))).one()
+
+
+def reserve_trial_copy(
+    session: Session, library_id: int, source_key: str, digest: str
+) -> str | None:
+    """Allocate a copy's own identity and path inside its catalog transaction."""
+    if _lock_library(session, library_id) != LibrarySourceKind.MOUNTED:
+        return None
+    row = _lock_key(session, library_id, source_key)
+    if row is not None and row.cleared_at is None:
+        raise FileExistsError(source_key)
+    if not _has_trial(session, library_id, digest):
+        return None
+    if row is None:
+        row = ExternalLibraryTombstone(library_id=library_id, source_key=source_key)
+    row.reason = _MANUAL_REVISION
+    row.sha256 = digest
+    row.cleared_at = None
+    session.add(row)
+    return f"trial-copy:{uuid4().hex}"
 
 
 def former_trial_reason(ingestion_key: str | None) -> str | None:
-    """Keep the original slice UUID losslessly in the 32-character reason."""
-    match = re.fullmatch(r"slice:([0-9a-f]{32})", ingestion_key or "")
+    """Keep the original slice or independent copy UUID in the 32-character reason."""
+    match = re.fullmatch(r"(slice|trial-copy):([0-9a-f]{32})", ingestion_key or "")
     if not match:
         return None
-    return "moved:" + urlsafe_b64encode(bytes.fromhex(match[1])).decode("ascii")
+    prefix = "moved:" if match[1] == "slice" else "copy:"
+    return prefix + urlsafe_b64encode(bytes.fromhex(match[2])).decode("ascii")
 
 
 def _reserved_by_another(

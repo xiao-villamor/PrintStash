@@ -11,6 +11,7 @@ import os
 from collections.abc import Generator
 from contextlib import closing, contextmanager
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from sqlmodel import Session
@@ -22,6 +23,7 @@ from app.db.models import (
     ExternalLibraryArchiveMode,
     ExternalLibraryCollectionMode,
     File,
+    FileType,
     JobKind,
     LibrarySourceKind,
 )
@@ -47,7 +49,7 @@ from .indexed_files import IndexedFile, rows_of
 from .indexing import reindex_changed
 from .mounted_archives import index_mounted_archives, record_mounted_archives
 from .mounted_changes import MountedChanges, compare_with_catalog
-from .mounted_files import apply_moves, index_mounted_file
+from .mounted_files import apply_moves, index_mounted_file, prepare_gcode_refresh
 from .pinned_tree import PinnedTree, open_pinned_file, walk_pinned
 from .progress import ReadingProgress
 from .remote_scan import scan_remote_library
@@ -113,7 +115,7 @@ def scan_library(
         refused = refuse_unusable_root(session, library, job_context)
         if refused is not None:
             return refused
-        claim = claim_scan(session, library_id, job_context)
+        claim = claim_scan(session, library_id, job_context, session_factory=factory)
         if claim is None:
             return coalesce(session, library_id, job_context)
         summary = ScanSummary()
@@ -397,20 +399,31 @@ def _index_files(
                 if existing is None:
                     summary.skipped += 1
                     continue
-            with open_pinned_file(tree, entry) as read_path:
+            fresh = existing is None or existing.file_type == FileType.GCODE
+            with open_pinned_file(tree, entry, fresh=fresh) as read_path:
                 if existing is None:
                     index_mounted_file(
                         session,
                         library,
                         entry,
+                        session_factory=claim.session_factory,
+                        tree=tree,
                         read_path=read_path,
                         homes=homes,
-                        trial_digests=changes.trial_digests,
                         blob_hash=changes.moves.hashes.get(path),
                     )
                     summary.added += 1
                 elif reindex_changed(
-                    session, existing, read_path, entry.size, entry.mtime
+                    session,
+                    existing,
+                    read_path,
+                    entry.size,
+                    entry.mtime,
+                    prepare=partial(
+                        prepare_gcode_refresh, session, tree, entry, existing
+                    )
+                    if existing.file_type == FileType.GCODE
+                    else None,
                 ):
                     summary.updated += 1
                 else:

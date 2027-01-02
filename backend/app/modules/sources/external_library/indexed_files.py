@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from sqlmodel import Session, col, select
 
-from app.db.models import File
+from app.db.models import File, FileType
 from app.db.scopes import live
 
 from .. import archived_models
@@ -26,6 +26,7 @@ class IndexedFile(NamedTuple):
     id: int
     model_id: int
     path: str
+    file_type: FileType
     source_key: str | None
     size_bytes: int
     sha256: str

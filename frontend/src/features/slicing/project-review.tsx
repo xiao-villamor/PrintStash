@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { ReadFailure } from "@/components/read-failure";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,8 +10,7 @@ import { cn } from "@/lib/utils";
 import type { SliceProfile, SliceCatalog, SlicingEngine, ProjectSource } from "@/types/slicing";
 import type { PlateBook } from "./plate-book";
 import { noticeText } from "./notices";
-import { catalogFailure, catalogOptions, type CatalogFailure } from "./queries";
-import { installedEngine } from "./engine-preference";
+import { useEngineProfiles, type EngineDiscovery } from "./use-engine-profiles";
 import { EnginePicker, EngineRefreshFailure } from "./engine-picker";
 import { chooseImportProfile, prepareProject } from "./project";
 import type { LoadedProject } from "./sources";
@@ -26,11 +24,10 @@ export interface AcceptedProject {
 }
 
 interface Props {
-  discoveryFailure: CatalogFailure | null;
+  discovery: EngineDiscovery;
   initialProfile?: SliceProfile;
   text: SliceText;
   data: LoadedProject;
-  engines: SlicingEngine[];
   engine: SlicingEngine;
   onAccept: (value: AcceptedProject) => void;
   back: () => void;
@@ -97,7 +94,7 @@ function ReviewSettings({
   onAccept,
   back,
   blocked,
-}: Omit<Props, "engines" | "discoveryFailure"> & { catalog: SliceCatalog; blocked: boolean }) {
+}: Omit<Props, "discovery"> & { catalog: SliceCatalog; blocked: boolean }) {
   const { manifest } = data;
   const [picked, setPicked] = useState(
     () => initialProfile ?? chooseImportProfile(manifest, catalog.profiles),
@@ -216,12 +213,10 @@ function ReviewSettings({
 }
 
 export function ProjectReview(props: Props) {
-  const { text, data, engines, engine: initial, back, initialProfile } = props;
+  const { text, data, discovery, engine: initial, back, initialProfile } = props;
   const [selected, setSelected] = useState(initial);
-  const current = installedEngine(engines, selected);
-  const catalog = useQuery({ ...catalogOptions(current?.id ?? null), retryOnMount: false });
-  const ready = current && catalog.data?.profiles.length ? catalog.data : null;
-  const failure = props.discoveryFailure ?? catalogFailure(catalog);
+  const { current, catalog, failure } = useEngineProfiles(discovery, selected, "review");
+  const ready = catalog.data?.profiles.length ? catalog.data : null;
   return (
     <Modal
       open
@@ -232,21 +227,26 @@ export function ProjectReview(props: Props) {
     >
       <div className="space-y-4 text-sm">
         <ProjectContents data={data} text={text} />
-        <EnginePicker text={text} current={current} engines={engines} onSelect={setSelected} />
+        <EnginePicker
+          text={text}
+          current={current}
+          engines={discovery.installed}
+          onSelect={setSelected}
+        />
         {failure &&
           (ready ? (
             <EngineRefreshFailure text={text} failure={failure} />
           ) : (
             <ReadFailure title={text("unavailable")} {...failure} />
           ))}
-        {current && ready ? (
+        {ready ? (
           <ReviewSettings
             {...props}
-            key={current.id}
-            engine={current}
-            initialProfile={current.id === initial.id ? initialProfile : undefined}
+            key={selected.id}
+            engine={current ?? selected}
+            initialProfile={selected.id === initial.id ? initialProfile : undefined}
             catalog={ready}
-            blocked={Boolean(failure)}
+            blocked={!current || Boolean(failure)}
           />
         ) : (
           <>

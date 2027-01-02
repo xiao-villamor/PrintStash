@@ -7,8 +7,8 @@ from pathlib import Path
 
 from sqlmodel import Session, col, select
 
-from app.db.models import SUFFIX_TO_FILE_TYPE, ExternalLibraryTombstone, File, FileType
-from app.modules.library.source_tombstones import former_trial_reason, protects_trial
+from app.db.models import ExternalLibraryTombstone
+from app.modules.library.source_tombstones import former_trial_reason
 
 from .. import archived_models
 from .indexed_files import IndexedFile, read_indexed_files
@@ -29,7 +29,6 @@ class MountedChanges:
 
     indexed: dict[str, IndexedFile]
     tombstones: frozenset[str]
-    trial_digests: frozenset[str]
     moves: Moves
     missing: list[IndexedFile]
     vanished_archives: dict[str, archived_models.IndexedArchive]
@@ -37,15 +36,9 @@ class MountedChanges:
     proposal: RetirementProposal
 
 
-@dataclass(frozen=True)
-class _Reservations:
-    owners: dict[str, IndexedFile | None]
-    trial_digests: frozenset[str]
-
-
 def _reservations(
     session: Session, library_id: int, absent: list[IndexedFile]
-) -> _Reservations:
+) -> dict[str, IndexedFile | None]:
     """Only a live trial missing at its current location may return to a former name."""
     owners = {
         (reason, row.sha256): row
@@ -63,31 +56,10 @@ def _reservations(
             col(ExternalLibraryTombstone.cleared_at).is_(None),
         )
     )
-    paths: dict[str, IndexedFile | None] = {}
-    trials: set[str] = set()
-    for key, reason, digest in reservations:
-        paths[key] = owners.get((reason, digest)) if digest is not None else None
-        if digest is not None and protects_trial(reason):
-            trials.add(digest)
-    return _Reservations(paths, frozenset(trials))
-
-
-def _known_trials(
-    session: Session, library_id: int, reserved: _Reservations, unclaimed: list[str]
-) -> frozenset[str]:
-    """A copy can inherit the review requirement, never the original's identity."""
-    if not any(
-        SUFFIX_TO_FILE_TYPE.get(Path(path).suffix.lower()) == FileType.GCODE
-        for path in unclaimed
-    ):
-        return frozenset()
-    records = session.exec(
-        select(File.sha256).where(
-            File.external_library_id == library_id,
-            col(File.manual_promotion_only).is_(True),
-        )
-    )
-    return reserved.trial_digests.union(records)
+    return {
+        key: owners.get((reason, digest)) if digest is not None else None
+        for key, reason, digest in reservations
+    }
 
 
 def compare_with_catalog(
@@ -111,9 +83,9 @@ def compare_with_catalog(
     for path, entry in tree.files.items():
         if path in indexed:
             continue
-        if entry.key not in reserved.owners:
+        if entry.key not in reserved:
             new_paths.append(path)
-        elif (owner := reserved.owners[entry.key]) is not None:
+        elif (owner := reserved[entry.key]) is not None:
             returning[path] = owner
     moves = find_moves(tree, new_paths, absent, returning)
     moved_ids = {row.id for row in moves.files.values()}
@@ -134,8 +106,7 @@ def compare_with_catalog(
     )
     return MountedChanges(
         indexed=indexed,
-        tombstones=frozenset(reserved.owners),
-        trial_digests=_known_trials(session, library_id, reserved, new_paths),
+        tombstones=frozenset(reserved),
         moves=moves,
         missing=missing,
         vanished_archives=vanished,

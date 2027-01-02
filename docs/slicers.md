@@ -57,7 +57,13 @@ or removed between slices.
 
 On a mounted library, an extra copy of an experimental G-code file can appear
 under a different name. PrintStash keeps the copy as **Needs test** when
-its bytes match a trial on that mount. Review it before recommending it.
+its bytes match a trial on that mount. This also applies if the copy replaces
+a recommended file. Review the new contents before recommending them.
+
+If the current engine goes offline, keep the tab open. You can still edit the
+plate or review an open 3MF project. Choose **Retry** when the engine is back.
+PrintStash checks the installation and reloads the profiles before it enables
+slicing. Recheck any material choice flagged after a profile change.
 
 An older result remains viewable when the installed engine or preset changes.
 Keep the matching engine and profile files to repeat that configuration.
