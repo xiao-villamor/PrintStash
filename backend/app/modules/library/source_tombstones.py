@@ -16,11 +16,13 @@ from sqlalchemy import and_, or_, tuple_
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
+from app.db import revision_choices
 from app.db.models import (
     ExternalLibrary,
     ExternalLibraryTombstone,
     ExternalLibraryTrialDigest,
     File,
+    FileRevisionStatus,
     LibrarySourceKind,
     Model,
 )
@@ -135,6 +137,20 @@ def _has_trial(session: Session, library_id: int, digest: str) -> bool:
     ).one()
 
 
+def _copy_identity(ingestion_key: str | None) -> str:
+    return ingestion_key if ingestion_key is not None else f"trial-copy:{uuid4().hex}"
+
+
+def require_trial_review(session: Session, file: File) -> None:
+    """A changed or newly recognized trial needs a new choice on the locked Model."""
+    file.manual_promotion_only = True
+    file.revision_status = FileRevisionStatus.NEEDS_TEST
+    if file.is_recommended:
+        file.is_recommended = False
+        session.flush()
+        revision_choices.repair_recommendation(session, file.model_id)
+
+
 def reserve_trial_copy(
     session: Session,
     library_id: int,
@@ -157,7 +173,7 @@ def reserve_trial_copy(
     row.sha256 = digest
     row.cleared_at = None
     session.add(row)
-    return ingestion_key if ingestion_key is not None else f"trial-copy:{uuid4().hex}"
+    return _copy_identity(ingestion_key)
 
 
 def former_trial_reason(ingestion_key: str | None) -> str | None:
@@ -244,7 +260,9 @@ def prepare_trial_move(
     former = (
         former_trial_reason(file.ingestion_key) if file.manual_promotion_only else None
     )
-    if library_id is None:
+    if library_id is None or file.sha256 is None:
+        return False
+    if _lock_library(session, library_id) != LibrarySourceKind.MOUNTED:
         return False
     row = _lock_key(session, library_id, source_key)
     if row is not None and _reserved_by_another(row, former, file):
@@ -252,6 +270,11 @@ def prepare_trial_move(
     if _occupied(session, library_id, source_key, path):
         return False
     if file.deleted_at is None:
+        if not file.manual_promotion_only and _has_trial(
+            session, library_id, file.sha256
+        ):
+            file.ingestion_key = _copy_identity(file.ingestion_key)
+            require_trial_review(session, file)
         return True
     if former is None:
         return False

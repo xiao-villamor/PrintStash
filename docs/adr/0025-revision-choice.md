@@ -60,11 +60,13 @@ copy needs review. Only the original Revision can identify its source slice.
 [Refreshing an existing path](../../backend/app/modules/sources/external_library/mounted_files.py)
 can also reveal trial bytes. Under the Model lock, the scan withdraws any
 recommendation for the previous contents before recording the new digest.
-A rename can carry a recommendation only while the file still matches the
-bytes compared by the scan. Updating a trial also updates the reservations for
-its current name and its own earlier names in the same transaction. The scan
-keeps the original ingestion key so a Job interrupted after committing the
-upload can still find the Revision.
+Renaming a reviewed trial preserves the editor's choice while its bytes match
+those compared by the scan. A missing export can also match a rediscovered
+trial by digest. In that case the match keeps the export's identity and drops
+its automatic recommendation. Updating a trial also updates the reservations
+for its current name and its own earlier names in the same transaction. The
+scan keeps the original ingestion key so a Job interrupted after committing
+the upload can still find the Revision.
 
 Moving a Model to Trash and restoring it only changes discovery for live
 Artifacts that follow the Model. A separately deleted Revision stays in
@@ -72,7 +74,7 @@ Trash. [Restoring an experimental Revision](../../backend/tests/integration/modu
 reopens the original row and restores its reservation even if an administrator
 allowed rediscovery while it was in Trash. A live or pending publication keeps
 its name. If another Revision has already claimed the path, [restore returns a
-conflict](../../backend/tests/integration/modules/slicing/test_mounted_trials.py)
+conflict](../../backend/tests/integration/modules/slicing/revisions/test_mounted_trials.py)
 and leaves the earlier Revision in Trash. Purging a Model can leave its mounted
 file on disk. An administrator can then release the unused name for discovery.
 The digest still requires manual review.

@@ -10,7 +10,7 @@ from app.db.models import ExternalLibraryTombstone, File, FileRevisionStatus, Mo
 from app.modules.library import revisions as library_revisions
 from app.modules.library import trash
 from app.modules.library.source_tombstones import PendingWriteback
-from app.modules.slicing import revisions
+from app.modules.slicing import revisions, service
 from app.modules.sources import external_library
 
 
@@ -174,3 +174,63 @@ class TestMountedTrials:
         assert found.sha256 == preview.result.sha256
         assert found.revision_status == FileRevisionStatus.NEEDS_TEST
         assert found.manual_promotion_only and not found.is_recommended
+
+    def test_a_move_match_cannot_recommend_rediscovered_trial_bytes(
+        self, db_session, mounted_preview, client, auth_headers
+    ):
+        actor, preview, library, root = mounted_preview
+        export = root / "export.gcode"
+        chunks, _ = service.open_download(db_session, actor, preview.id)
+        export.write_bytes(b"".join(chunks))
+        assert external_library.scan_library(library.id)["added"] == 1
+        indexed = db_session.exec(select(File).where(File.path == str(export))).one()
+        assert indexed.is_recommended and not indexed.manual_promotion_only
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        key, path = trial.source_key, Path(trial.path)
+        model = db_session.get_one(Model, saved.model_id)
+        trash.soft_delete_model(db_session, model)
+        trash.hard_delete_model(db_session, model)
+        db_session.commit()
+        export.unlink()
+        cleared = client.post(
+            f"/api/v1/libraries/{library.id}/rediscover",
+            json={"source_key": key},
+            headers=auth_headers,
+        )
+        assert cleared.json() == {"cleared": True}
+
+        result = external_library.scan_library(library.id)
+
+        assert not result["errors"] and result["moved"] == 1
+        db_session.refresh(indexed)
+        assert indexed.path == str(path) and indexed.sha256 == preview.result.sha256
+        assert not indexed.is_recommended
+        assert indexed.manual_promotion_only
+        assert indexed.revision_status == FileRevisionStatus.NEEDS_TEST
+        assert indexed.ingestion_key != f"slice:{preview.id}"
+
+    def test_renaming_a_reviewed_trial_preserves_the_operators_choice(
+        self, db_session, mounted_preview, client, auth_headers
+    ):
+        actor, preview, library, _ = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        version = trial.design_version_id
+        response = client.patch(
+            f"/api/v1/models/{saved.model_id}/files/{trial.id}/revision",
+            json={"revision_status": "known_good", "is_recommended": True},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200
+        source = Path(trial.path)
+        renamed = source.rename(source.with_name("reviewed.gcode"))
+
+        result = external_library.scan_library(library.id)
+
+        assert not result["errors"] and result["moved"] == 1
+        db_session.refresh(trial)
+        assert trial.path == str(renamed) and trial.sha256 == preview.result.sha256
+        assert trial.design_version_id == version
+        assert trial.manual_promotion_only and trial.is_recommended
+        assert trial.revision_status == FileRevisionStatus.KNOWN_GOOD

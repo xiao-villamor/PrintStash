@@ -18,11 +18,9 @@ from app.db.models import (
     ExternalLibrary,
     ExternalLibraryCollectionMode,
     File,
-    FileRevisionStatus,
     FileType,
 )
 from app.db.session import SessionFactory
-from app.db.transactions import begin_write
 from app.modules.ingestion.ingestion import (
     ArtifactCommand,
     ArtifactCommitUncertain,
@@ -34,6 +32,7 @@ from app.modules.ingestion.unused_models import withdrawn_on_failure
 from app.modules.library.source_tombstones import (
     prepare_trial_move,
     refresh_trial_reservation,
+    require_trial_review,
     reserve_trial_copy,
 )
 from app.modules.storage.hashing import sha256_stream
@@ -145,6 +144,7 @@ def prepare_gcode_refresh(
         raise ValueError("external_source_key_mismatch")
     if file.manual_promotion_only:
         refresh_trial_reservation(session, file, digest)
+        require_trial_review(session, file)
     else:
         key = reserve_trial_copy(
             session, library_id, entry.key, digest, ingestion_key=file.ingestion_key
@@ -152,13 +152,7 @@ def prepare_gcode_refresh(
         if key is not None:
             file.source_key = entry.key
             file.ingestion_key = key
-            file.manual_promotion_only = True
-    if file.manual_promotion_only:
-        file.revision_status = FileRevisionStatus.NEEDS_TEST
-        if file.is_recommended:
-            file.is_recommended = False
-            session.flush()
-            revision_choices.repair_recommendation(session, model_id)
+            require_trial_review(session, file)
     tree.verify_file(entry)
     return True
 
@@ -234,7 +228,9 @@ def _moving_file(
 ) -> File | None:
     if not record.manual_promotion_only and record.file_type != FileType.GCODE:
         return session.get(File, record.id)
-    begin_write(session, immediate=True)
+    if not revision_choices.lock_model(session, record.model_id, skip_locked=False):
+        session.commit()
+        return None
     row = session.exec(
         select(File)
         .where(
@@ -257,6 +253,7 @@ def _moving_file(
         and tree.current_file(entry) == entry
         and prepare_trial_move(session, row, entry.key, entry.path)
     ):
+        tree.verify_file(entry)
         return row
     session.commit()
     return None
