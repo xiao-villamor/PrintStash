@@ -4,9 +4,11 @@ from app.core.errors import ErrorKind, OperationError
 from app.schemas.slicing import (
     ObjectChange,
     ObjectField,
+    PlacementPair,
     PlateObject,
     SliceComparison,
     SlicePlan,
+    SliceProfile,
     SliceStatus,
 )
 
@@ -16,13 +18,17 @@ type _Source = tuple[int, int, int, str, str] | str
 type _Placement = tuple[_Source, tuple[float, float, float, float, float, float]]
 
 
-def _assignments(plan: SlicePlan) -> tuple[_Placement, ...]:
-    artifact = (
+def _artifact(plan: SlicePlan) -> tuple[int, int, int, str]:
+    return (
         plan.model_id,
         plan.design_version_id,
         plan.source_file_id,
         plan.source_sha256,
     )
+
+
+def _assignments(plan: SlicePlan) -> tuple[_Placement, ...]:
+    artifact = _artifact(plan)
 
     def source_key(index: int) -> _Source:
         if plan.project is not None:
@@ -64,6 +70,32 @@ def _matches(
     return pairs
 
 
+def _placement_pairs(
+    matches: dict[int, int], before: int, after: int
+) -> tuple[PlacementPair, ...]:
+    paired = set(matches.values())
+    current = [
+        PlacementPair(
+            previous_number=matches[index] + 1 if index in matches else None,
+            number=index + 1,
+        )
+        for index in range(after)
+    ]
+    removed = [
+        PlacementPair(previous_number=index + 1, number=None)
+        for index in range(before)
+        if index not in paired
+    ]
+    return (*current, *removed)
+
+
+def _same_profile(left: SliceProfile, right: SliceProfile) -> bool:
+    if left.palette_compatibility_sha256 and right.palette_compatibility_sha256:
+        return left == right
+    excluded = {"palette_compatibility_sha256"}
+    return left.model_dump(exclude=excluded) == right.model_dump(exclude=excluded)
+
+
 def _changed_fields(left: PlateObject, right: PlateObject) -> tuple[ObjectField, ...]:
     before, after = dict(left.overrides or {}), dict(right.overrides or {})
     changed = [
@@ -88,6 +120,8 @@ def compare(left: SliceStatus, right: SliceStatus) -> SliceComparison:
         raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
     first, second = left.plan.configuration, right.plan.configuration
     left_objects, right_objects = _assignments(left.plan), _assignments(right.plan)
+    matches = _matches(left_objects, right_objects)
+    moved = Counter(left_objects) != Counter(right_objects)
     initial = first.settings.model_dump(exclude={"expert"})
     final = second.settings.model_dump(exclude={"expert"})
     initial.update(left.plan.profile.expert_defaults or {})
@@ -138,23 +172,25 @@ def compare(left: SliceStatus, right: SliceStatus) -> SliceComparison:
                 previous_number=previous + 1 if previous != current else None,
                 fields=fields,
             )
-            for current, previous in sorted(
-                _matches(left_objects, right_objects).items()
-            )
+            for current, previous in sorted(matches.items())
             if (
                 fields := _changed_fields(
                     first.objects[previous], second.objects[current]
                 )
             )
         ),
+        artifact_changed=_artifact(left.plan) != _artifact(right.plan),
         source_changed={source for source, _ in left_objects}
         != {source for source, _ in right_objects},
         profile_changed=(
             left.plan.engine != right.plan.engine
-            or left.plan.profile != right.plan.profile
+            or not _same_profile(left.plan.profile, right.plan.profile)
             or not same_materials
         ),
-        placement_changed=Counter(left_objects) != Counter(right_objects),
+        placement_changed=moved,
+        placement_pairs=_placement_pairs(matches, len(left_objects), len(right_objects))
+        if moved
+        else (),
         seconds_delta=after.seconds - before.seconds,
         grams_delta=round(after.grams - before.grams, 6),
         cost_delta=cost_delta,

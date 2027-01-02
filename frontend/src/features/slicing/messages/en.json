@@ -201,7 +201,7 @@
   "active": "On",
   "inactive": "Off",
   "objectNumber": "Object {number}",
-  "sourceLabel": "Source STL",
+  "sourceLabel": "Source file",
   "poseCaption": "Position from the center, XYZ rotation and scale",
   "poseText": "X {x} · Y {y} mm · {rx}° / {ry}° / {rz}° · {scale}%",
   "inventoryProfile": "Inventory profile",
@@ -429,5 +429,6 @@
   "plateDefault": "{value} · Plate default",
   "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
   "attributedStl": "This STL contains color or face data",
-  "reviewAssignMaterial": "Use {filament} ({material}) for unassigned slots {slots}."
+  "reviewAssignMaterial": "Use {filament} ({material}) for unassigned slots {slots}.",
+  "partsChanged": "The parts on this plate changed."
 }

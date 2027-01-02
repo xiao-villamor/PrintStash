@@ -198,6 +198,7 @@ def publish_staged_file(
     src_dir_fd: int | None = None,
     dst_dir_fd: int | None = None,
     strategy: PublicationStrategy = PublicationStrategy.AUTO,
+    on_copied: Callable[[os.stat_result], None] | None = None,
 ) -> PublicationStrategy:
     """Publish a closed, synced file without replacing ``dest``; keep the source.
 
@@ -209,6 +210,8 @@ def publish_staged_file(
 
     Copying has create-only semantics, not atomic visibility. Consumers wait
     for successful return; uncertain destinations survive failures for review.
+    For a synced copy, ``on_copied`` receives the identity of the open exclusive
+    destination. Its name may already point to another file.
     The caller owns source stability and destination-directory authorization.
     """
     if strategy is not PublicationStrategy.COPY:
@@ -246,10 +249,13 @@ def publish_staged_file(
             out.flush()
             os.fsync(out.fileno())
             after = os.fstat(staged.fileno())
+            copied = os.fstat(out.fileno())
             if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
                 after.st_size,
                 after.st_mtime_ns,
                 after.st_ctime_ns,
-            ) or os.fstat(out.fileno()).st_size != before.st_size:
+            ) or copied.st_size != before.st_size:
                 raise OSError(errno.EIO, "publication source changed during copy")
+            if on_copied is not None:
+                on_copied(copied)
     return PublicationStrategy.COPY

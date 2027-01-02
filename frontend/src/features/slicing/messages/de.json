@@ -201,7 +201,7 @@
   "active": "Ein",
   "inactive": "Aus",
   "objectNumber": "Objekt {number}",
-  "sourceLabel": "Quell-STL",
+  "sourceLabel": "Quelldatei",
   "poseCaption": "Position ab Mitte, XYZ-Drehung und Skalierung",
   "poseText": "X {x} · Y {y} mm · {rx}° / {ry}° / {rz}° · {scale} %",
   "inventoryProfile": "Bestandsprofil",
@@ -429,5 +429,6 @@
   "plateDefault": "{value} · Plattenvorgabe",
   "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
   "attributedStl": "Diese STL enthält Farben oder Flächenattribute",
-  "reviewAssignMaterial": "{filament} ({material}) den freien Plätzen {slots} zuweisen."
+  "reviewAssignMaterial": "{filament} ({material}) den freien Plätzen {slots} zuweisen.",
+  "partsChanged": "Die Teile auf dieser Platte haben sich geändert."
 }

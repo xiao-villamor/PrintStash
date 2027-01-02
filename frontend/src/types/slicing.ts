@@ -400,9 +400,14 @@ export interface SliceComparison {
   right: SliceStatus;
   changed_settings: string[];
   changed_objects: ObjectChange[];
+  artifact_changed: boolean;
   source_changed: boolean;
   profile_changed: boolean;
   placement_changed: boolean;
+  placement_pairs: (
+    | { previous_number: number; number: number | null }
+    | { previous_number: null; number: number }
+  )[];
   seconds_delta: number;
   grams_delta: number;
   filament_grams_delta?: number[] | null;

@@ -663,6 +663,8 @@ class TestSliceRequests:
         delta = response.json()
         assert delta["changed_settings"] == ["wall_loops"]
         assert delta["placement_changed"] is True
+        assert delta["placement_pairs"] == [{"number": 1, "previous_number": 1}]
+        assert delta["artifact_changed"] is False
         assert delta["profile_changed"] is delta["source_changed"] is False
         assert (delta["seconds_delta"], delta["grams_delta"], delta["cost_delta"]) == (
             600,

@@ -2,11 +2,17 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { boxSoup } from "@/test-support/meshes";
-import { sliceDefaults, sliceProfile } from "@/test-support/slicing";
-import type { ObjectOptions, SliceCapability, SliceModifier } from "@/types/slicing";
+import { aSlice, sliceDefaults, sliceProfile } from "@/test-support/slicing";
+import type { ObjectOptions, SliceCapability, SliceModifier, SliceProfile } from "@/types/slicing";
 import { atPose, origin } from "../placement";
 import { createBook } from "../plate-book";
-import { partIssue, paletteProfiles, modifierFits, availableFeatures } from "../part-policy";
+import {
+  currentSlots,
+  partIssue,
+  paletteProfiles,
+  modifierFits,
+  availableFeatures,
+} from "../part-policy";
 
 const profile = { ...sliceProfile, multicolor: true };
 const features: SliceCapability[] = [
@@ -129,4 +135,83 @@ describe("Part compatibility", () => {
     const choices = paletteProfiles(profile, [profile, silk, verified]);
     expect(choices.map((item) => item.id)).toEqual([profile.id, silk.id]);
   });
+});
+
+describe("Historical material assignments", () => {
+  const active = { ...profile, palette_compatibility_sha256: "1".repeat(64) };
+  const secondary = { ...active, id: "silk", sha256: "a".repeat(64), filament: "PLA Silk" };
+  const slots = [
+    { profile_id: profile.id, profile_sha256: profile.sha256, color: "#332211" },
+    { profile_id: secondary.id, profile_sha256: secondary.sha256, color: "#CCAA88" },
+  ];
+
+  function reopen(catalog: SliceProfile[], saved: SliceProfile = profile) {
+    const replay = aSlice();
+    replay.plan.profile = { ...saved };
+    const configuration = replay.plan.configuration;
+    configuration.filaments = structuredClone(slots);
+    configuration.objects[0].filament = 2;
+    const book = createBook(
+      [{ number: 1, items: [atPose(source, configuration.objects[0])] }],
+      sliceDefaults,
+      replay,
+    );
+    const choices = paletteProfiles(replay.plan.profile, catalog);
+    const issue = partIssue(book, features, replay.plan.profile, choices);
+    return { replay, choices, issue };
+  }
+
+  it("reopens an unchanged secondary material after palette metadata is added", () => {
+    const { replay, choices, issue } = reopen([secondary, active]);
+    expect(issue).toBeNull();
+    expect(choices).toEqual([secondary, active]);
+    expect(replay.plan.profile).not.toHaveProperty("palette_compatibility_sha256");
+    expect(currentSlots(replay.plan.configuration.filaments ?? [], replay.plan.profile)).toEqual(
+      slots,
+    );
+    expect(replay.plan.configuration.filaments).toEqual(slots);
+    expect(replay.plan.configuration.objects[0].filament).toBe(2);
+  });
+
+  it.each([
+    { ...active, id: "other" },
+    { ...active, sha256: "e".repeat(64) },
+  ])("refuses a replacement primary when restoring a palette", (replacement) => {
+    const { choices, issue } = reopen([replacement, secondary], active);
+    expect(choices).toEqual([]);
+    expect(issue?.kind).toBe("paletteStale");
+  });
+
+  it.each([
+    { ...secondary, id: "other" },
+    { ...secondary, sha256: "b".repeat(64) },
+  ])(
+    "keeps a replaced secondary unavailable despite a matching palette fingerprint",
+    (replacement) => {
+      const { replay, issue } = reopen([active, replacement], active);
+      expect(issue?.kind).toBe("paletteStale");
+      expect(replay.plan.configuration.filaments).toEqual(slots);
+    },
+  );
+
+  it("blocks a primary that no longer supports multicolor", () => {
+    const { choices, issue } = reopen([{ ...profile, multicolor: false }, secondary], active);
+    expect(choices).toEqual([]);
+    expect(issue?.kind).toBe("paletteStale");
+  });
+
+  const previous = "2".repeat(64);
+  it.each([
+    { saved: profile, fingerprint: previous },
+    { saved: profile, fingerprint: undefined },
+    { saved: { ...profile, palette_compatibility_sha256: previous }, fingerprint: previous },
+  ])(
+    "checks live material compatibility against the current primary fingerprint",
+    ({ saved, fingerprint }) => {
+      const other = { ...secondary, palette_compatibility_sha256: fingerprint };
+      const { choices, issue } = reopen([active, other], saved);
+      expect(choices).toEqual([active]);
+      expect(issue?.kind).toBe("paletteStale");
+    },
+  );
 });

@@ -31372,6 +31372,61 @@
         "title": "OIDCCheckRequest",
         "type": "object"
       },
+      "ObjectChange": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ObjectField"
+            },
+            "minItems": 1,
+            "title": "Fields",
+            "type": "array"
+          },
+          "number": {
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Number",
+            "type": "integer"
+          },
+          "previous_number": {
+            "anyOf": [
+              {
+                "maximum": 16.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Number"
+          }
+        },
+        "required": [
+          "number",
+          "fields"
+        ],
+        "title": "ObjectChange",
+        "type": "object"
+      },
+      "ObjectField": {
+        "enum": [
+          "wall_loops",
+          "top_shell_layers",
+          "bottom_shell_layers",
+          "sparse_infill_density",
+          "sparse_infill_pattern",
+          "outer_wall_speed",
+          "inner_wall_speed",
+          "filament",
+          "supports",
+          "colors",
+          "modifiers"
+        ],
+        "title": "ObjectField",
+        "type": "string"
+      },
       "ObservationRead": {
         "properties": {
           "fresh_until": {
@@ -33549,6 +33604,43 @@
           "h"
         ],
         "title": "Placement",
+        "type": "object"
+      },
+      "PlacementPair": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "anyOf": [
+              {
+                "maximum": 16.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "previous_number": {
+            "anyOf": [
+              {
+                "maximum": 16.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Number"
+          }
+        },
+        "required": [
+          "previous_number",
+          "number"
+        ],
+        "title": "PlacementPair",
         "type": "object"
       },
       "PlanRequest": {
@@ -50547,6 +50639,18 @@
       "SliceComparison": {
         "additionalProperties": false,
         "properties": {
+          "artifact_changed": {
+            "description": "The source Model, Design Version, Artifact or recorded file digest differs.",
+            "title": "Artifact Changed",
+            "type": "boolean"
+          },
+          "changed_objects": {
+            "items": {
+              "$ref": "#/components/schemas/ObjectChange"
+            },
+            "title": "Changed Objects",
+            "type": "array"
+          },
           "changed_settings": {
             "items": {
               "type": "string"
@@ -50590,6 +50694,14 @@
             "title": "Placement Changed",
             "type": "boolean"
           },
+          "placement_pairs": {
+            "items": {
+              "$ref": "#/components/schemas/PlacementPair"
+            },
+            "maxItems": 32,
+            "title": "Placement Pairs",
+            "type": "array"
+          },
           "profile_changed": {
             "title": "Profile Changed",
             "type": "boolean"
@@ -50602,6 +50714,7 @@
             "type": "number"
           },
           "source_changed": {
+            "description": "The set of source meshes on the selected plate differs.",
             "title": "Source Changed",
             "type": "boolean"
           }
@@ -50610,9 +50723,12 @@
           "left",
           "right",
           "changed_settings",
+          "changed_objects",
+          "artifact_changed",
           "source_changed",
           "profile_changed",
           "placement_changed",
+          "placement_pairs",
           "seconds_delta",
           "grams_delta",
           "cost_delta"
@@ -50711,6 +50827,18 @@
             "pattern": "^[a-f0-9]{64}$",
             "title": "Profile Sha256",
             "type": "string"
+          },
+          "provider_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Sha256"
           },
           "settings": {
             "$ref": "#/components/schemas/SliceSettings"
@@ -51312,6 +51440,18 @@
             "maximum": 10000.0,
             "title": "Nozzle Mm",
             "type": "number"
+          },
+          "palette_compatibility_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Palette Compatibility Sha256"
           },
           "process": {
             "maxLength": 256,

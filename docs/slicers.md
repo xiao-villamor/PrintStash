@@ -51,9 +51,12 @@ engine and preset identities, effective settings, positions and estimates.
 Open a result and switch to **Prepare** to change it. Editing invalidates the
 current preview. Slice again and use **Compare slices** in history to see
 changes to settings, layout, time, material and cost. Object overrides, filament
-assignments, paint and modifiers appear separately from movement. An older result remains
-viewable when the installed engine or preset changes. Keep the matching engine
-and profile files if you want to repeat that configuration.
+assignments, paint and modifiers appear separately from movement. When an object
+changes number, the comparison shows both numbers. A dash marks a part added
+or removed between slices.
+
+An older result remains viewable when the installed engine or preset changes.
+Keep the matching engine and profile files to repeat that configuration.
 
 ### Open a project
 

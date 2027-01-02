@@ -27,10 +27,13 @@ function comparison(left: SliceStatus, right: SliceStatus, values: Partial<Slice
     right,
     changed_settings: [],
     changed_objects: [],
+    artifact_changed:
+      left.model_id !== right.model_id || left.source_file_id !== right.source_file_id,
     source_changed:
       left.model_id !== right.model_id || left.source_file_id !== right.source_file_id,
     profile_changed: false,
     placement_changed: false,
+    placement_pairs: [],
     seconds_delta: 0,
     grams_delta: 0,
     cost_delta: 0,
@@ -286,12 +289,23 @@ async function inspect(right = local, changes: Partial<SliceComparison> = {}) {
 }
 
 describe("Slice comparison details", () => {
+  it("describes changed parts within the same source file", async () => {
+    const { modal } = await inspect(local, { source_changed: true });
+    expect(modal.getByText("The parts on this plate changed.")).toBeVisible();
+    expect(modal.queryByText("The source artifact changed.")).toBeNull();
+  });
+  it("labels the source without assuming an STL", async () => {
+    const { table, button, user } = await inspect();
+    await user.click(await button("Slicing profile"));
+    expect(table.getByText("Source file")).toBeVisible();
+    expect(table.queryByText("Source STL")).toBeNull();
+  });
   it("keeps matching profile rows behind one disclosure", async () => {
     const { user, table, button } = await inspect();
     const profile = await button("Slicing profile");
     expect(profile).toHaveAttribute("aria-expanded", "false");
     expect(table.getByText("Production cost")).toBeVisible();
-    expect(table.queryByText("Source STL")).toBeNull();
+    expect(table.queryByText("Source file")).toBeNull();
     expect(table.queryByText("OrcaSlicer 2.5.3")).toBeNull();
     await user.click(profile);
     expect(profile).toHaveAttribute("aria-expanded", "true");
@@ -299,7 +313,7 @@ describe("Slice comparison details", () => {
     expect(table.getAllByText("Bracket.stl")).toHaveLength(2);
     expect(table.queryByText("Inventory material")).toBeNull();
     await user.click(profile);
-    expect(table.queryByText("Source STL")).toBeNull();
+    expect(table.queryByText("Source file")).toBeNull();
   });
 
   it("distinguishes same-name presets by their installed IDs", async () => {
@@ -337,6 +351,7 @@ describe("Slice comparison details", () => {
     await user.paste(path.replace("artifact=19", "artifact=9"));
     await user.keyboard("{Enter}");
     const table = within(await modal.findByRole("table"));
+    expect(modal.getByText("The source artifact changed.")).toBeVisible();
     expect(table.getByText("Model 1 · Bracket.stl")).toBeVisible();
     const external = table.getByText(/^Model 2 · /);
     expect(external).not.toHaveTextContent("Bracket.stl");

@@ -98,7 +98,46 @@ def _reordered(base, indices, *, walls=None):
     return base.model_copy(update={"plan": SlicePlan.model_validate(data)})
 
 
+def _with_palette_digest(base, digest):
+    data = base.plan.model_dump(mode="json")
+    data["profile"]["multicolor"] = True
+    if digest is not None:
+        data["profile"]["palette_compatibility_sha256"] = digest
+    return base.model_copy(update={"plan": SlicePlan.model_validate(data)})
+
+
 class TestCompare:
+    def test_aligns_positions_for_unchanged_survivors(self):
+        left = _snapshot()
+        right = _reordered(left, (0, 2))
+
+        result = comparison.compare(left, right)
+
+        assert not result.changed_objects
+        assert [
+            (row.previous_number, row.number) for row in result.placement_pairs
+        ] == [(1, 1), (3, 2), (2, None)]
+
+    def test_separates_an_unrelated_placement_at_the_same_position(self):
+        result = comparison.compare(_snapshot(), _snapshot(digests="dbc"))
+
+        assert [
+            (row.previous_number, row.number) for row in result.placement_pairs
+        ] == [(1, 1), (None, 2), (3, 3), (2, None)]
+
+    def test_ignores_new_palette_metadata_on_an_unchanged_historical_profile(self):
+        earlier = _with_palette_digest(_snapshot(), None)
+        current = _with_palette_digest(earlier, "a" * 64)
+
+        assert not comparison.compare(earlier, current).profile_changed
+        assert not comparison.compare(current, earlier).profile_changed
+
+    def test_reports_conflicting_palette_digests(self):
+        earlier = _with_palette_digest(_snapshot(), "a" * 64)
+        current = _with_palette_digest(earlier, "b" * 64)
+
+        assert comparison.compare(earlier, current).profile_changed
+
     def test_tracks_the_survivor_after_removing_an_earlier_part(self):
         left = _reordered(_snapshot(), (0, 1, 2), walls=2)
         right = _reordered(left, (0, 2), walls=5)
@@ -256,10 +295,20 @@ class TestCompare:
         assert not result.source_changed
         assert result.placement_changed
 
+    def test_separates_active_inputs_from_the_originating_artifact(self):
+        left = _snapshot()
+        right = _reordered(left, [0, 2])
+
+        result = comparison.compare(left, right)
+
+        assert result.source_changed
+        assert not result.artifact_changed
+
     def test_distinguishes_artifacts_with_identical_bytes(self):
         result = comparison.compare(_snapshot(), _snapshot(source_id=4))
 
         assert result.source_changed
+        assert result.artifact_changed
 
     def test_compares_parts_of_an_imported_artifact(self):
         def imported(source):
@@ -279,6 +328,7 @@ class TestCompare:
 
         result = comparison.compare(imported(0), imported(1))
         assert result.source_changed
+        assert not result.artifact_changed
 
     def test_compares_the_approved_palette(self):
         left = _snapshot()

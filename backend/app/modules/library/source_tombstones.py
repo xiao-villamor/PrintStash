@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from base64 import urlsafe_b64encode
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import batched
@@ -76,6 +78,14 @@ class PendingWriteback:
         row.reason = _MANUAL_REVISION
 
 
+def former_trial_reason(ingestion_key: str | None) -> str | None:
+    """Keep the original slice UUID losslessly in the 32-character reason."""
+    match = re.fullmatch(r"slice:([0-9a-f]{32})", ingestion_key or "")
+    if not match:
+        return None
+    return "moved:" + urlsafe_b64encode(bytes.fromhex(match[1])).decode("ascii")
+
+
 def reserve_moved_revision(session: Session, file: File, source_key: str) -> None:
     """Keep both names out of automatic discovery when a trial moves."""
     if not file.manual_promotion_only:
@@ -83,13 +93,21 @@ def reserve_moved_revision(session: Session, file: File, source_key: str) -> Non
     library_id = file.external_library_id
     if library_id is None:
         raise ValueError("external_library_missing")
+    former = former_trial_reason(file.ingestion_key)
     row = _lock_key(session, library_id, source_key)
     if row is None:
         row = ExternalLibraryTombstone(library_id=library_id, source_key=source_key)
-    elif row.cleared_at is None:
-        if row.reason == _MANUAL_REVISION and row.sha256 == file.sha256:
-            return
+    elif row.cleared_at is None and (row.reason != former or row.sha256 != file.sha256):
         raise FileExistsError(source_key)
+    if former and file.source_key:
+        previous = _lock_key(session, library_id, file.source_key)
+        if (
+            previous is not None
+            and previous.cleared_at is None
+            and previous.reason == _MANUAL_REVISION
+            and previous.sha256 == file.sha256
+        ):
+            previous.reason = former
     row.reason = _MANUAL_REVISION
     row.sha256 = file.sha256
     row.cleared_at = None

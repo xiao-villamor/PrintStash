@@ -558,6 +558,31 @@ class TestStreamToPath:
 
 
 class TestPublishStagedFile:
+    def test_reports_the_synced_copy_from_its_descriptor(self, tmp_path, monkeypatch):
+        source = tmp_path / "source"
+        source.write_bytes(b"identical")
+        destination = tmp_path / "destination"
+        original = tmp_path / "original"
+        synced = os.fsync
+        identities = []
+
+        def substitute(fd):
+            synced(fd)
+            destination.rename(original)
+            destination.write_bytes(source.read_bytes())
+
+        monkeypatch.setattr(os, "fsync", substitute)
+        publish_staged_file(
+            source,
+            destination,
+            strategy=PublicationStrategy.COPY,
+            on_copied=identities.append,
+        )
+
+        (identity,) = identities
+        assert os.path.samestat(identity, original.stat())
+        assert not os.path.samestat(identity, destination.stat())
+
     def test_copy_stays_in_pinned_directories(
         self, tmp_path: Path, monkeypatch
     ) -> None:
@@ -658,8 +683,15 @@ class TestPublishStagedFile:
             source.write_bytes(b"different version")
 
         monkeypatch.setattr(shutil, "copyfileobj", changing_copy)
+        identities = []
         with pytest.raises(OSError, match="source changed"):
-            publish_staged_file(source, destination, strategy=PublicationStrategy.COPY)
+            publish_staged_file(
+                source,
+                destination,
+                strategy=PublicationStrategy.COPY,
+                on_copied=identities.append,
+            )
+        assert not identities
         assert destination.read_bytes() == b"first version"
 
     def test_copy_rejects_a_fifo_source(self, tmp_path):

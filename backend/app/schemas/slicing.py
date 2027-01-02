@@ -724,11 +724,25 @@ class ObjectField(StrEnum):
     MODIFIERS = "modifiers"
 
 
+ObjectNumber = Annotated[StrictInt, Field(ge=1, le=MAX_OBJECTS)]
+
+
+class PlacementPair(SliceValue):
+    previous_number: ObjectNumber | None
+    number: ObjectNumber | None
+
+    @model_validator(mode="after")
+    def identifies_an_object(self) -> Self:
+        if self.previous_number is None and self.number is None:
+            raise ValueError("A placement must refer to at least one object")
+        return self
+
+
 class ObjectChange(SliceValue):
-    previous_number: StrictInt | None = Field(
-        default=None, ge=1, le=MAX_OBJECTS, exclude_if=lambda value: value is None
+    previous_number: ObjectNumber | None = Field(
+        default=None, exclude_if=lambda value: value is None
     )
-    number: StrictInt = Field(ge=1, le=MAX_OBJECTS)
+    number: ObjectNumber
     fields: tuple[ObjectField, ...] = Field(min_length=1)
 
 
@@ -737,9 +751,15 @@ class SliceComparison(SliceValue):
     right: SliceStatus
     changed_settings: tuple[str, ...]
     changed_objects: tuple[ObjectChange, ...]
-    source_changed: bool
+    artifact_changed: bool = Field(
+        description="The source Model, Design Version, Artifact or recorded file digest differs."
+    )
+    source_changed: bool = Field(
+        description="The set of source meshes on the selected plate differs."
+    )
     profile_changed: bool
     placement_changed: bool
+    placement_pairs: tuple[PlacementPair, ...] = Field(max_length=MAX_OBJECTS * 2)
     seconds_delta: float
     grams_delta: float
     filament_grams_delta: tuple[float, ...] | None = Field(

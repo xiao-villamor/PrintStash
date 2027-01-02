@@ -262,6 +262,11 @@ queue grant is unnecessary.
    `compare_slices` reports the second result minus the first. Compare
    `result.filament_grams` in slot order. Per-slot differences are available
    when both results use matching assignments. Missing costs remain unknown.
+   `artifact_changed` tracks the original Design Version, file and digest.
+   `source_changed` tracks which meshes the plate uses. Removing a part from
+   a 3MF can change the mesh selection while keeping the same Artifact.
+   `placement_pairs` matches previous and current object numbers. A null
+   number marks the absent side of an addition or removal.
 5. Give the operator the `preview_url`. When the result is ready,
    `approval_url` opens that same private toolpath for review. Sign in with
    the same account to inspect the result and select **Save revision** where

@@ -47,7 +47,9 @@ export function availableFeatures(features: SliceCapability[], profile: SlicePro
   );
 }
 
-export function paletteProfiles(primary: SliceProfile, profiles: SliceProfile[]) {
+export function paletteProfiles(selected: SliceProfile, profiles: SliceProfile[]) {
+  const primary = profiles.find((row) => row.id === selected.id && row.sha256 === selected.sha256);
+  if (!primary?.multicolor) return [];
   return profiles.filter(
     (candidate) =>
       candidate.multicolor &&
@@ -57,8 +59,7 @@ export function paletteProfiles(primary: SliceProfile, profiles: SliceProfile[])
       candidate.process === primary.process &&
       candidate.filament_diameter_mm === primary.filament_diameter_mm &&
       candidate.material === primary.material &&
-      ((candidate.id === primary.id && candidate.sha256 === primary.sha256) ||
-        candidate.palette_compatibility_sha256 === primary.palette_compatibility_sha256),
+      candidate.palette_compatibility_sha256 === primary.palette_compatibility_sha256,
   );
 }
 

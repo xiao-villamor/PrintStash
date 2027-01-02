@@ -889,9 +889,11 @@ describe("SlicingWorkspace", () => {
             "outer_wall_speed",
             "sparse_infill_density",
           ],
+          artifact_changed: false,
           source_changed: false,
           profile_changed: false,
           placement_changed: true,
+          placement_pairs: [{ previous_number: 1, number: 1 }],
           seconds_delta: -30,
           grams_delta: -1,
           cost_delta: null,
@@ -1872,6 +1874,105 @@ describe("A pinned engine", () => {
   function editWalls(value: string) {
     fireEvent.change(input("Wall loops"), { target: { value } });
   }
+  it("blocks a replacement discovered while an engine switch is loading", async () => {
+    const chosen = {
+      ...sliceEngine,
+      id: "desk",
+      name: "Desktop",
+      execution: "desktop" as const,
+      provider_sha256: "d".repeat(64),
+    };
+    const swapped = {
+      ...chosen,
+      name: "Server",
+      execution: "server" as const,
+      provider_sha256: "e".repeat(64),
+    };
+    const pending = Promise.withResolvers<Response>();
+    const view = open({
+      [providers]: json({ enabled: true, engines: [sliceEngine, chosen] }),
+      "GET /api/v1/slicing/profiles?engine_id=desk": () => pending.promise,
+    });
+    try {
+      await userEvent.click(await screen.findByRole("button", { name: "Add plate" }));
+      editWalls("5");
+      await userEvent.selectOptions(screen.getByLabelText("Engine"), "desk");
+      await waitFor(() =>
+        expect(view.requestsWithMethod("GET").some((r) => r.url.endsWith("engine_id=desk"))).toBe(
+          true,
+        ),
+      );
+      await discover(view, [sliceEngine, swapped]);
+      await act(async () => {
+        pending.resolve(json(sliceCatalog));
+        await pending.promise;
+      });
+
+      expect(await screen.findByLabelText("Engine")).toHaveValue("");
+      expect(screen.queryByRole("button", { name: "Slice plate" })).toBeNull();
+      await userEvent.selectOptions(screen.getByLabelText("Engine"), "orca");
+      expect(await screen.findByRole("button", { name: "Slice plate" })).toBeEnabled();
+      expect(input("Wall loops")).toHaveValue(5);
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    } finally {
+      pending.resolve(json(sliceCatalog));
+    }
+  });
+  it("ignores stale cached profiles during a rejected engine switch", async () => {
+    const view = open({
+      [providers]: json({ enabled: true, engines: [sliceEngine, browser] }),
+      "GET /api/v1/slicing/profiles?engine_id=browser": json(
+        { detail: "slicing_unavailable" },
+        503,
+      ),
+    });
+    await userEvent.selectOptions(await screen.findByLabelText("Printer"), "printer:7");
+    await userEvent.selectOptions(screen.getByLabelText("Loaded spool"), "external:1");
+    editWalls("5");
+    view.client.setQueryData(
+      ["slicing", "profiles", "browser"],
+      { ...sliceCatalog, profiles: [browserProfile] },
+      { updatedAt: Date.now() - 60000 },
+    );
+
+    await userEvent.selectOptions(screen.getByLabelText("Engine"), "browser");
+    await waitFor(() =>
+      expect(view.client.getQueryState(["slicing", "profiles", "browser"])?.status).toBe("error"),
+    );
+    expect(screen.queryByRole("button", { name: "Slice plate" })).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText("Engine"), "orca");
+
+    expect(await screen.findByLabelText("Loaded spool")).toHaveValue("external:1");
+    expect(input("Wall loops")).toHaveValue(5);
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("returns to the sole remaining engine after an unavailable switch", async () => {
+    const view = open({
+      [providers]: json({ enabled: true, engines: [sliceEngine, browser] }),
+      "GET /api/v1/slicing/profiles?engine_id=browser": json(
+        { detail: "slicing_unavailable" },
+        503,
+      ),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Add plate" }));
+    editWalls("5");
+    await userEvent.selectOptions(screen.getByLabelText("Engine"), "browser");
+    await screen.findByRole("button", { name: "Retry" });
+    view.route({ [providers]: json({ enabled: true, engines: [sliceEngine] }) });
+    await userEvent.click(button("Retry"));
+
+    await waitFor(() =>
+      expect(view.client.getQueryData(engineKey)).toMatchObject({ engines: [sliceEngine] }),
+    );
+    const retry = await screen.findByLabelText("Engine");
+    expect(retry).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "Use current presets" })).toBeNull();
+    await userEvent.selectOptions(retry, "orca");
+    expect(await screen.findByRole("button", { name: "Slice plate" })).toBeEnabled();
+    expect(tab("Plate 2")).toHaveAttribute("aria-selected", "true");
+    expect(input("Wall loops")).toHaveValue(5);
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
   it("restores the original spool after an unsuccessful switch", async () => {
     const view = open({
       [providers]: json({ enabled: true, engines: [sliceEngine, browser] }),

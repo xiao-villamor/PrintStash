@@ -201,7 +201,7 @@
   "active": "开启",
   "inactive": "关闭",
   "objectNumber": "对象 {number}",
-  "sourceLabel": "源 STL",
+  "sourceLabel": "源文件",
   "poseCaption": "相对中心的位置、XYZ 旋转和缩放",
   "poseText": "X {x} · Y {y} 毫米 · {rx}° / {ry}° / {rz}° · {scale}%",
   "inventoryProfile": "库存配置",
@@ -429,5 +429,6 @@
   "plateDefault": "{value} · 打印板默认值",
   "objectCoordinates": "X {x} · Y {y} · Z {z} 毫米",
   "attributedStl": "此 STL 包含颜色或面属性",
-  "reviewAssignMaterial": "将未分配的槽位（{slots}）设为 {filament}（{material}）。"
+  "reviewAssignMaterial": "将未分配的槽位（{slots}）设为 {filament}（{material}）。",
+  "partsChanged": "此打印板上的零件已更改。"
 }

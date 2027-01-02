@@ -1,8 +1,11 @@
 """The local runner gets a closed request. Only its matching complete output may escape."""
 
+import errno
 import hashlib
 import json
+import os
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -13,6 +16,14 @@ from app.modules.slicing import provider
 from app.schemas.slicing import SlicePlan
 from tests.factories.meshes import box_stl
 from tests.factories.slicing import CONFIG, RUNNER, slice_plan
+
+
+@pytest.fixture(params=["link", "copy"])
+def publication_method(request, monkeypatch):
+    if request.param == "copy":
+        monkeypatch.setattr(
+            os, "link", Mock(side_effect=PermissionError(errno.EPERM, "no links"))
+        )
 
 
 @pytest.fixture
@@ -220,6 +231,7 @@ class TestSlicePlate:
         with pytest.raises(OperationError, match="slicing_unsupported_color"):
             provider.validate_plate(*plate)
 
+    @pytest.mark.usefixtures("publication_method")
     def test_returns_matching_output(self, runner, plate, monkeypatch):
         monkeypatch.setenv("VAULT_JWT_SECRET", "must-be-absent")
         stages = []
@@ -239,6 +251,25 @@ class TestSlicePlate:
         assert outcome.result.seconds == 1200
         assert outcome.result.grams == 10
         assert outcome.result.cost.total is None
+
+    @pytest.mark.usefixtures("publication_method")
+    @pytest.mark.parametrize("symlink", [False, True])
+    def test_preserves_an_existing_plate(self, runner, plate, symlink):
+        destination = plate[-1] / "plate.gcode"
+        if symlink:
+            target = plate[-1] / "other.gcode"
+            target.write_bytes(b"existing")
+            destination.symlink_to(target)
+        else:
+            destination.write_bytes(b"existing")
+
+        with pytest.raises(FileExistsError):
+            provider.slice_plate(
+                *plate, cancelled=lambda: False, progress=lambda _: None
+            )
+
+        assert destination.is_symlink() == symlink
+        assert destination.read_bytes() == b"existing"
 
     @pytest.mark.parametrize(
         "fault",

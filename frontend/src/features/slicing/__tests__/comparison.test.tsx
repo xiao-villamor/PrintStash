@@ -15,6 +15,7 @@ function open(
     before: ObjectOptions;
     after: ObjectOptions;
     removedFirst?: boolean;
+    replacement?: boolean;
   },
 ) {
   const left = aSlice(),
@@ -48,12 +49,25 @@ function open(
     left,
     right,
     changed_settings: ["fan_min_speed", "ironing_type", "support_on_build_plate_only"],
+    artifact_changed: false,
     source_changed: false,
     profile_changed: swapped,
-    placement_changed: false,
-    changed_objects: change
-      ? [{ number: 1, ...(change.removedFirst && { previous_number: 2 }), fields: change.fields }]
-      : [],
+    placement_changed: Boolean(change?.removedFirst || change?.replacement),
+    placement_pairs: change?.removedFirst
+      ? [
+          { previous_number: 2, number: 1 },
+          { previous_number: 1, number: null },
+        ]
+      : change?.replacement
+        ? [
+            { previous_number: null, number: 1 },
+            { previous_number: 1, number: null },
+          ]
+        : [],
+    changed_objects:
+      change && change.fields.length
+        ? [{ number: 1, ...(change.removedFirst && { previous_number: 2 }), fields: change.fields }]
+        : [],
     seconds_delta: 0,
     grams_delta: 0,
     filament_grams_delta: swapped ? null : [-4, 4],
@@ -65,6 +79,12 @@ function open(
     if (change.removedFirst) {
       const objects = left.plan.configuration.objects;
       objects.unshift({ ...objects[0], x: 65, overrides: { wall_loops: 9 } });
+      objects[1] = { ...objects[1], x: 12 };
+      right.plan.configuration.objects[0] = { ...right.plan.configuration.objects[0], x: 8 };
+    }
+    if (change.replacement) {
+      left.plan.configuration.objects[0] = { ...left.plan.configuration.objects[0], x: 65 };
+      right.plan.configuration.objects[0] = { ...right.plan.configuration.objects[0], x: 8 };
     }
   }
   if (compareSupport) {
@@ -89,6 +109,19 @@ function open(
   );
 }
 describe("Differences", () => {
+  it("aligns the surviving pose when an earlier object disappears", () => {
+    open(false, false, { fields: [], before: {}, after: {}, removedFirst: true });
+
+    const survivor = screen.getByRole("row", { name: /Object 2.*Object 1.*X 12.*X 8/ });
+    expect(survivor).not.toHaveTextContent("X 65");
+    expect(screen.getByRole("row", { name: /Object 1 → —.*X 65/ })).not.toHaveTextContent("X 8");
+  });
+  it("leaves a missing pose blank when a new part takes its place", () => {
+    open(false, false, { fields: [], before: {}, after: {}, replacement: true });
+
+    expect(screen.getByRole("row", { name: /— → Object 1.*—.*X 8/ })).not.toHaveTextContent("X 65");
+    expect(screen.getByRole("row", { name: /Object 1 → —.*X 65.*—/ })).not.toHaveTextContent("X 8");
+  });
   it("shows both object numbers after a deletion", () => {
     open(false, false, {
       fields: ["wall_loops"],

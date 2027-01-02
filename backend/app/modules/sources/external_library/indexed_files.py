@@ -29,6 +29,8 @@ class IndexedFile(NamedTuple):
     source_key: str | None
     size_bytes: int
     sha256: str
+    manual_promotion_only: bool
+    ingestion_key: str | None
     source_mtime: float | None
     source_etag: str | None
     source_version_id: str | None

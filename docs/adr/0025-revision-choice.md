@@ -28,6 +28,12 @@ so scans cannot import it. The Revision and the change from pending to saved
 commit together. Scans still track the linked file, but cannot create a new
 Revision if it disappears and returns.
 
+Two trials can produce identical G-code. A digest alone cannot tell which
+one moved back to a reserved name. The reservation for a previous name
+records the original slice ID alongside the digest. A [mounted scan](../../backend/app/modules/sources/external_library/mounted_changes.py)
+can reuse that name only for the same live Revision missing from its current
+location. The move checks the row again before changing its path.
+
 Moving a Model to Trash and restoring it only changes discovery for live
 Artifacts that follow the Model. A separately deleted Revision stays in
 Trash. [Restoring an experimental Revision](../../backend/tests/integration/modules/slicing/test_revisions.py)
@@ -37,6 +43,10 @@ a scan could register the same G-code as an ordinary first recommendation.
 After a failure, [ingestion](../../backend/app/modules/ingestion/ingestion.py)
 can undo only a creation whose reservation is still pending in a fresh
 transaction and whose receipt proves the exact bytes on the original mount.
+[Local storage](../../backend/app/modules/storage/storage_backend/local.py)
+checks a linked file against the staged inode. On a mount without hard links,
+the exclusive copy supplies its identity from the open destination descriptor.
+Looking up the path after the copy could identify another writer's file.
 A lost commit acknowledgement, a replaced file or a changed mount can defeat
 that proof. In those cases the bytes stay in place and the source key stays
 out of automatic discovery.

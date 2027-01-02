@@ -201,7 +201,7 @@
   "active": "Activé",
   "inactive": "Désactivé",
   "objectNumber": "Objet {number}",
-  "sourceLabel": "STL source",
+  "sourceLabel": "Fichier source",
   "poseCaption": "Position depuis le centre, rotation XYZ et échelle",
   "poseText": "X {x} · Y {y} mm · {rx}° / {ry}° / {rz}° · {scale} %",
   "inventoryProfile": "Profil d’inventaire",
@@ -429,5 +429,6 @@
   "plateDefault": "{value} · Valeur du plateau",
   "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
   "attributedStl": "Ce STL contient des couleurs ou des attributs de faces",
-  "reviewAssignMaterial": "Affecter {filament} ({material}) aux emplacements libres ({slots})."
+  "reviewAssignMaterial": "Affecter {filament} ({material}) aux emplacements libres ({slots}).",
+  "partsChanged": "Les pièces de ce plateau ont changé."
 }

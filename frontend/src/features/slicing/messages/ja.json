@@ -201,7 +201,7 @@
   "active": "オン",
   "inactive": "オフ",
   "objectNumber": "オブジェクト{number}",
-  "sourceLabel": "元のSTL",
+  "sourceLabel": "元のファイル",
   "poseCaption": "中心からの位置、XYZ回転、倍率",
   "poseText": "X {x} · Y {y} mm · {rx}° / {ry}° / {rz}° · {scale}%",
   "inventoryProfile": "在庫プロファイル",
@@ -429,5 +429,6 @@
   "plateDefault": "{value} · プレートの既定値",
   "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
   "attributedStl": "この STL には色や面の属性が含まれています",
-  "reviewAssignMaterial": "未割り当てのスロット（{slots}）に {filament}（{material}）を使用する。"
+  "reviewAssignMaterial": "未割り当てのスロット（{slots}）に {filament}（{material}）を使用する。",
+  "partsChanged": "このプレート上のパーツが変更されました。"
 }

@@ -670,6 +670,8 @@ class TestMcpSlicing:
             tool, "compare_slices", plate, left=first["id"], right=second["id"]
         )
         assert comparison["changed_settings"] == ["wall_loops"]
+        assert not comparison["artifact_changed"]
+        assert comparison["placement_pairs"] == []
         assert (comparison["seconds_delta"], comparison["grams_delta"]) == (600, 5)
         assert comparison["right"]["preview_url"].endswith(second["id"])
 

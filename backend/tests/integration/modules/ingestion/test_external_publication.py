@@ -3,8 +3,11 @@
 Removing those bytes during cleanup would lose a user's only copy on the mount.
 """
 
+import errno
 import hashlib
+import os
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import event
@@ -17,6 +20,7 @@ from tests.factories.meshes import box_stl
 
 
 class TestPersistArtifact:
+    @pytest.mark.parametrize("hardlinks", [True, False])
     def test_keeps_an_ordinary_writeback_available_to_discovery(
         self,
         db_session: Session,
@@ -24,7 +28,13 @@ class TestPersistArtifact:
         make_model,
         make_external_library,
         tmp_path: Path,
+        hardlinks: bool,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        if not hardlinks:
+            monkeypatch.setattr(
+                os, "link", Mock(side_effect=PermissionError(errno.EPERM, "no links"))
+            )
         nas = tmp_path / "source"
         nas.mkdir()
         library = make_external_library(nas, writeback_enabled=True)

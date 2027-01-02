@@ -17,6 +17,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Literal, Self
 
+from printstash_core.files import publish_staged_file
 from pydantic import (
     Field,
     JsonValue,
@@ -587,5 +588,5 @@ def slice_plate(
         )
         if installation.binding:
             registry.assigned(plan.engine)
-        os.link(generated, directory / "plate.gcode", follow_symlinks=False)
+        publish_staged_file(generated, directory / "plate.gcode")
         return outcome

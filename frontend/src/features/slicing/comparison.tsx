@@ -194,9 +194,15 @@ function DetailsToggle({
   );
 }
 
-function placement(status: SliceStatus, index: number, text: SliceText) {
-  const piece = status.plan.configuration.objects[index];
-  if (!piece) return "—";
+function objectLabel(text: SliceText, previous: number | null, current: number | null) {
+  const label = (number: number | null) =>
+    number === null ? "—" : text("objectNumber", { number });
+  return previous === current ? label(current) : label(previous) + " → " + label(current);
+}
+
+function placement(status: SliceStatus, number: number | null, text: SliceText) {
+  if (number === null) return "—";
+  const piece = status.plan.configuration.objects[number - 1];
   const { x, y, rx, ry, rz, scale } = piece;
   return text("poseText", {
     x: formatNumber(x),
@@ -268,11 +274,7 @@ function objectRows(text: SliceText, { changed_objects, left, right }: SliceComp
   const rows: Row[] = [];
   for (const change of changed_objects) {
     const previous = change.previous_number ?? change.number;
-    const currentLabel = text("objectNumber", { number: change.number });
-    const name =
-      (previous === change.number
-        ? currentLabel
-        : text("objectNumber", { number: previous }) + " → " + currentLabel) + " · ";
+    const name = objectLabel(text, previous, change.number) + " · ";
     const a = left.plan.configuration.objects[previous - 1];
     const b = right.plan.configuration.objects[change.number - 1];
     for (const key of change.fields) {
@@ -438,10 +440,6 @@ export function Differences({
       setting(text, field, left.plan.configuration.settings, right.plan.configuration.settings),
     ),
   ];
-  const count = Math.max(
-    left.plan.configuration.objects.length,
-    right.plan.configuration.objects.length,
-  );
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-1 gap-y-2 text-xs text-muted-foreground">
@@ -486,18 +484,22 @@ export function Differences({
                 {text("poseCaption")}
               </th>
             </tr>
-            {Array.from({ length: count }, (_, index) => (
-              <tr className="border-b wrap-anywhere" key={index}>
-                <th scope="row">{text("objectNumber", { number: index + 1 })}</th>
-                <td>{placement(left, index, text)}</td>
-                <td>{placement(right, index, text)}</td>
+            {comparison.placement_pairs.map(({ previous_number, number }) => (
+              <tr
+                className="border-b wrap-anywhere"
+                key={String(previous_number) + "-" + String(number)}
+              >
+                <th scope="row">{objectLabel(text, previous_number, number)}</th>
+                <td>{placement(left, previous_number, text)}</td>
+                <td>{placement(right, number, text)}</td>
                 <td />
               </tr>
             ))}
           </tbody>
         )}
       </table>
-      {comparison.source_changed && <p>{text("sourceChanged")}</p>}
+      {comparison.artifact_changed && <p>{text("sourceChanged")}</p>}
+      {!comparison.artifact_changed && comparison.source_changed && <p>{text("partsChanged")}</p>}
       {comparison.placement_changed && <p>{text("placementChanged")}</p>}
       {comparison.profile_changed && <p>{text("profileChanged")}</p>}
       {cost_delta === null && (

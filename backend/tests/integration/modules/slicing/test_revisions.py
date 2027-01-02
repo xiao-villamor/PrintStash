@@ -1,8 +1,11 @@
 """Saved web slices follow the Model's mounted library and binding policy."""
 
+import errno
 import hashlib
+import os
 import shutil
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import event, update
@@ -27,10 +30,36 @@ from app.modules.library import revisions as library_revisions
 from app.modules.library import trash
 from app.modules.slicing import revisions, service
 from app.modules.sources import external_library, linked_files
+from app.modules.sources.external_library import mounted_scan
 from app.modules.sources.root_binding import ExternalRootBindingError
+from app.modules.storage.storage_backend import local as storage_local
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from tests.factories.meshes import box_stl
 from tests.factories.slicing import CONFIG, RUNNER, slice_plan
+
+
+def _mount_method(monkeypatch, method):
+    if method == "copy":
+        monkeypatch.setattr(
+            os, "link", Mock(side_effect=PermissionError(errno.EPERM, "no links"))
+        )
+    elif method == "mount_link":
+        link = os.link
+
+        def cross_device(src, dst, **kwargs):
+            if (
+                kwargs.get("dst_dir_fd") is not None
+                and kwargs.get("src_dir_fd") is None
+            ):
+                raise OSError(errno.EXDEV, "cross-device link")
+            return link(src, dst, **kwargs)
+
+        monkeypatch.setattr(os, "link", cross_device)
+
+
+@pytest.fixture(params=["link", "copy", "mount_link"])
+def publication_method(request, monkeypatch):
+    _mount_method(monkeypatch, request.param)
 
 
 @pytest.fixture
@@ -154,7 +183,42 @@ def _move_to_root(session, revision, path):
     )
 
 
+@pytest.fixture
+def equal_trials(db_session, mounted_preview, make_model, make_file, work_engine):
+    actor, preview, library, root = mounted_preview
+    saved = revisions.save(db_session, actor, preview.id)
+    first = db_session.get_one(File, saved.revision_file_id)
+    old = Path(first.path).rename(root / "reserved.gcode")
+    assert external_library.scan_library(library.id)["moved"] == 1
+    old.rename(root / "current.gcode")
+    assert external_library.scan_library(library.id)["moved"] == 1
+    db_session.refresh(first)
+    mesh = root / "second.stl"
+    data = box_stl(5, 6, 7)
+    mesh.write_bytes(data)
+    source = make_file(
+        make_model(),
+        filename=mesh.name,
+        path=str(mesh),
+        external=True,
+        external_library_id=library.id,
+        size_bytes=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+    )
+    plan = slice_plan(
+        source.model_id, source.design_version_id, source.id, source.sha256
+    )
+    queued = service.create(db_session, actor, plan, "second")
+    work_engine.drain()
+    other = revisions.save(db_session, actor, queued.id)
+    second = db_session.get_one(File, other.revision_file_id)
+    assert first.sha256 == second.sha256
+    assert first.ingestion_key != second.ingestion_key
+    return library.id, first, second, old
+
+
 class TestSave:
+    @pytest.mark.usefixtures("publication_method")
     def test_places_the_revision_in_the_mirrored_collection(
         self, db_session, mounted_preview
     ):
@@ -255,6 +319,7 @@ class TestSave:
         assert removed.cleared_at is None
         assert not list(root.rglob("*.gcode"))
 
+    @pytest.mark.usefixtures("publication_method")
     @pytest.mark.parametrize("failure", ["revoked", "retargeted", "commit"])
     def test_rolls_back_a_refused_external_revision(
         self, db_session, mounted_preview, failure
@@ -352,6 +417,7 @@ class TestSave:
         assert path.read_bytes() == b"belongs to someone else"
         assert not _external_toolpaths(db_session)
 
+    @pytest.mark.usefixtures("publication_method")
     @pytest.mark.parametrize("change", ["missing", "replacement", "identical_copy"])
     def test_refuses_a_lost_publication_before_adoption(
         self, db_session, mounted_preview, change
@@ -401,6 +467,43 @@ class TestSave:
                 assert path.read_bytes() == b"other toolpath"
         chunks, _ = service.open_download(db_session, actor, preview.id)
         assert hashlib.sha256(b"".join(chunks)).hexdigest() == preview.result.sha256
+
+    @pytest.mark.parametrize("method", ["link", "copy", "mount_link"])
+    @pytest.mark.parametrize("replace", [False, True])
+    def test_rejects_lost_ownership_before_the_receipt_returns(
+        self, db_session, mounted_preview, monkeypatch, method, replace
+    ):
+        actor, preview, library, root = mounted_preview
+        publish = storage_local.publish_staged_file
+        original = root.parent / "original.gcode"
+        replacements = []
+
+        def swap(staged, destination, **kwargs):
+            method = publish(staged, destination, **kwargs)
+            if destination.suffix == ".gcode" and not original.exists():
+                (path,) = root.rglob("*.gcode")
+                path.rename(original)
+                if replace:
+                    path.write_bytes(original.read_bytes())
+                    replacements.append(path.stat())
+            return method
+
+        _mount_method(monkeypatch, method)
+        monkeypatch.setattr(storage_local, "publish_staged_file", swap)
+
+        with pytest.raises(OperationError, match="slicing_stale"):
+            revisions.save(db_session, actor, preview.id)
+
+        assert original.is_file()
+        if replace:
+            (replacement,) = root.rglob("*.gcode")
+            (other,) = replacements
+            assert os.path.samestat(replacement.stat(), other)
+            assert replacement.read_bytes() == original.read_bytes()
+            assert replacement.stat().st_ino != original.stat().st_ino
+        else:
+            assert not list(root.rglob("*.gcode"))
+        _rescan_after_failure(db_session, library, actor, preview)
 
     def test_a_lost_commit_confirmation_preserves_the_saved_revision(
         self, db_session, mounted_preview, monkeypatch
@@ -588,6 +691,131 @@ class TestSave:
         db_session.refresh(design)
         assert design.source_key == moved.name
         assert not db_session.exec(select(ExternalLibraryTombstone)).all()
+
+    def test_follows_a_trial_back_to_its_previous_names(
+        self, db_session, mounted_preview
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        original = Path(trial.path)
+        middle = root / "middle.gcode"
+        last = root / "last.gcode"
+
+        for path in (middle, last, middle, original):
+            Path(trial.path).rename(path)
+            summary = external_library.scan_library(library.id)
+            assert summary["moved"] == 1
+            assert summary["removed"] == summary["added"] == 0
+            db_session.refresh(trial)
+            assert Path(trial.path) == path
+            assert trial.deleted_at is None
+            assert trial.manual_promotion_only and not trial.is_recommended
+            assert _guard(db_session, trial).reason == "manual_revision"
+
+        shutil.copyfile(original, middle)
+        shutil.copyfile(original, last)
+        _rescan(library.id)
+        (row,) = _external_toolpaths(db_session)
+        assert row.id == saved.revision_file_id
+        chunks, _ = service.open_download(db_session, actor, saved.id)
+        assert hashlib.sha256(b"".join(chunks)).hexdigest() == preview.result.sha256
+
+    @pytest.mark.parametrize("changed", [False, True])
+    def test_does_not_match_an_unrelated_return(
+        self, db_session, mounted_preview, changed
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        reserved = Path(trial.path)
+        live = reserved.rename(root / "current.gcode")
+        assert external_library.scan_library(library.id)["moved"] == 1
+        data = live.read_bytes()
+        if changed:
+            live.unlink()
+            data = bytes([data[0] ^ 1]) + data[1:]
+        reserved.write_bytes(data)
+
+        summary = external_library.scan_library(library.id)
+
+        assert summary["moved"] == summary["added"] == 0
+        assert summary["removed"] == int(changed)
+        db_session.refresh(trial)
+        assert Path(trial.path) == live
+        assert (trial.deleted_at is not None) == changed
+        assert not trial.is_recommended
+        _rescan(library.id)
+        assert reserved.read_bytes() == data
+
+    def test_removal_during_a_return_keeps_the_last_known_location(
+        self, db_session, mounted_preview, monkeypatch
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        reserved = Path(trial.path)
+        last = reserved.rename(root / "last.gcode")
+        assert external_library.scan_library(library.id)["moved"] == 1
+        db_session.refresh(trial)
+        last.rename(reserved)
+        compare = mounted_scan.compare_with_catalog
+
+        def compare_then_remove(*args, **kwargs):
+            changes = compare(*args, **kwargs)
+            library_revisions.remove_revision(
+                db_session, actor, saved.model_id, trial.id
+            )
+            return changes
+
+        with monkeypatch.context() as patch:
+            patch.setattr(mounted_scan, "compare_with_catalog", compare_then_remove)
+            summary = external_library.scan_library(library.id)
+
+        assert not summary["errors"]
+        assert summary["moved"] == summary["added"] == 0
+        row = _assert_only_removed_experiment(db_session, saved)
+        assert Path(row.path) == last
+        assert _guard(db_session, row).reason == "revision_trashed"
+        _rescan(library.id)
+
+    def test_another_trial_cannot_claim_a_reserved_name_with_the_same_bytes(
+        self, db_session, equal_trials
+    ):
+        library_id, first, second, reserved = equal_trials
+        other_path = Path(second.path)
+        other_path.rename(reserved)
+        with pytest.raises(FileExistsError):
+            _move_to_root(db_session, second, reserved)
+        db_session.rollback()
+
+        summary = external_library.scan_library(library_id)
+
+        assert summary["moved"] == summary["added"] == 0
+        assert summary["removed"] == 1
+        db_session.refresh(first)
+        db_session.refresh(second)
+        assert first.deleted_at is None
+        assert second.deleted_at is not None
+        assert Path(second.path) == other_path
+        assert reserved.read_bytes() == Path(first.path).read_bytes()
+
+    def test_follows_a_reserved_return_among_identical_moves(
+        self, db_session, equal_trials
+    ):
+        library_id, first, second, reserved = equal_trials
+        destination = Path(second.path).rename(reserved.with_name("another.gcode"))
+        Path(first.path).rename(reserved)
+
+        summary = external_library.scan_library(library_id)
+
+        assert summary["moved"] == 2
+        assert summary["removed"] == summary["added"] == 0
+        db_session.refresh(first)
+        db_session.refresh(second)
+        assert Path(first.path) == reserved
+        assert Path(second.path) == destination
+        assert not first.is_recommended and not second.is_recommended
 
     @pytest.mark.parametrize(
         "reason", ["pending_writeback", "revision_trashed", "manual_revision"]

@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.schemas.slicing import (
+    PlacementPair,
     PlateObject,
     PrintBed,
     SliceConfiguration,
@@ -15,6 +16,15 @@ from app.schemas.slicing import (
     SliceSettings,
 )
 from tests.factories.slicing import PROFILE, slice_input, slice_plan
+
+
+class TestPlacementPair:
+    @pytest.mark.parametrize(
+        ("prior", "current"), [(None, None), (None, 0), (17, None), (True, 1)]
+    )
+    def test_requires_an_identifiable_placement(self, prior, current):
+        with pytest.raises(ValidationError):
+            PlacementPair.model_validate({"previous_number": prior, "number": current})
 
 
 class TestSliceSettings:

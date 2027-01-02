@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
@@ -16,6 +17,7 @@ from app.db.models import (
     ExternalLibraryCollectionMode,
     File,
 )
+from app.db.scopes import live
 from app.modules.ingestion.ingestion import (
     ArtifactCommand,
     ExternalIndexed,
@@ -100,7 +102,10 @@ class Moves:
 
 
 def find_moves(
-    tree: PinnedTree, new_paths: Iterable[str], absent: Iterable[IndexedFile]
+    tree: PinnedTree,
+    new_paths: Iterable[str],
+    absent: Iterable[IndexedFile],
+    returning: dict[str, IndexedFile],
 ) -> Moves:
     """Match new files to absent rows by size, then by content digest.
 
@@ -113,10 +118,11 @@ def find_moves(
     by_size: dict[int, list[IndexedFile]] = {}
     for row in absent:
         by_size.setdefault(row.size_bytes, []).append(row)
-    for path in new_paths:
+    for path in chain(returning, new_paths):
         entry = tree.files[path]
         candidates = by_size.get(entry.size)
-        if not candidates:
+        owner = returning.get(path)
+        if not candidates or (owner is not None and owner not in candidates):
             continue
         try:
             with open_pinned_file(tree, entry) as read_path:
@@ -124,11 +130,33 @@ def find_moves(
         except OSError, ExternalRootBindingError:
             continue
         moves.hashes[path] = digest
-        match = next((row for row in candidates if row.sha256 == digest), None)
+        eligible = candidates if owner is None else (owner,)
+        match = next((row for row in eligible if row.sha256 == digest), None)
         if match is not None:
             candidates.remove(match)
             moves.files[path] = match
     return moves
+
+
+def _moving_file(
+    session: Session, library: ExternalLibrary, record: IndexedFile
+) -> File | None:
+    if not record.manual_promotion_only:
+        return session.get(File, record.id)
+    return session.exec(
+        select(File)
+        .where(
+            File.id == record.id,
+            File.external_library_id == library.id,
+            live(File),
+            col(File.manual_promotion_only).is_(True),
+            File.ingestion_key == record.ingestion_key,
+            File.source_key == record.source_key,
+            File.sha256 == record.sha256,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
 
 
 def apply_moves(
@@ -148,7 +176,7 @@ def apply_moves(
     for path, record in moves.files.items():
         entry = tree.files[path]
         del indexed[record.path]
-        row = session.get(File, record.id)
+        row = _moving_file(session, library, record)
         if row is None:
             continue
         move_linked_file(

@@ -85,9 +85,11 @@ function Setup({
   file,
   offline,
   missing,
+  hasDraft,
   children,
 }: WorkspaceProps & {
   children?: ReactNode;
+  hasDraft: boolean;
   file: FileRead;
   error: Error | null;
   retry: () => void;
@@ -108,9 +110,11 @@ function Setup({
       ) : missing ? (
         <>
           <p role="alert">{text("engineMissing")}</p>
-          <Button variant="outline" size="sm" onClick={() => openSlice(file)}>
-            {text("fresh")}
-          </Button>
+          {!hasDraft && (
+            <Button variant="outline" size="sm" onClick={() => openSlice(file)}>
+              {text("fresh")}
+            </Button>
+          )}
         </>
       ) : offline.length ? (
         <div role="status">
@@ -204,9 +208,10 @@ function reviewSeed(
 function useEngineCatalog(
   text: SliceText,
   pinned: SlicingEngine | undefined,
+  choice: SlicingEngine | undefined,
   wanted: string | null,
 ) {
-  const [preferred, setPreferred] = useState(readPreferredEngine);
+  const [preferred] = useState(readPreferredEngine);
   const engines = useQuery(enginesOptions());
   const installed = engines.data?.enabled ? engines.data.engines : [];
   const unavailable = engines.data?.unavailable ?? [];
@@ -215,11 +220,16 @@ function useEngineCatalog(
   );
   const engine =
     pinned ??
-    (wanted === null
-      ? (installed.find((item) => item.id === preferred) ?? installed[0])
-      : installed.find((item) => item.id === wanted));
+    (choice
+      ? installedEngine(installed, choice)
+      : wanted === null
+        ? (installed.find((item) => item.id === preferred) ?? installed[0])
+        : installed.find((item) => item.id === wanted));
   const engineId = engine ? (installedEngine(installed, engine)?.id ?? null) : null;
-  const catalog = useQuery(catalogOptions(engineId));
+  const catalog = useQuery({
+    ...catalogOptions(engineId),
+    ...(!pinned && choice && { staleTime: 0 }),
+  });
   function refresh() {
     void engines.refetch();
     if (engineId) void catalog.refetch();
@@ -229,11 +239,25 @@ function useEngineCatalog(
     engine,
     offline,
     catalog,
-    setPreferred,
     refresh,
     setupError: engines.error ?? catalog.error,
-    loading: engines.isPending || (engineId && catalog.isPending),
+    loading:
+      engines.isPending || (engineId && (catalog.isPending || (!pinned && catalog.isFetching))),
   };
+}
+
+function usePlateGeometry(file: FileRead, replay: SliceStatus | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["slicing", "plate", file.id, file.sha256, replay?.id ?? null],
+    queryFn: async ({ signal }) =>
+      file.file_type === "stl"
+        ? loadPlate(file, replay, signal)
+        : loadProject(file, replay, signal),
+    enabled,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
 }
 
 function Opened(
@@ -258,13 +282,17 @@ function Opened(
     backdrop?: Pick<AcceptedProject, "book" | "profile">;
   } | null>(null);
   const [selected, setSelected] = useState<{
-    id: string;
-    draft: EditorDraft;
+    engine: SlicingEngine;
+    draft?: EditorDraft;
   } | null>(null);
   const restore = selected ? null : replay;
-  const wanted = selected?.id ?? handoff.engine;
-  const { installed, engine, offline, catalog, setPreferred, refresh, setupError, loading } =
-    useEngineCatalog(text, pinned?.engine ?? restore?.plan.engine, wanted);
+  const wanted = selected?.engine.id ?? handoff.engine;
+  const { installed, engine, offline, catalog, refresh, setupError, loading } = useEngineCatalog(
+    text,
+    pinned?.engine ?? restore?.plan.engine,
+    selected?.engine,
+    wanted,
+  );
   const requestedProfile = selected || restore || accepted ? null : handoff.profile;
   const initialProfile = catalog.data?.profiles.find((p) => p.id === requestedProfile);
   const missing =
@@ -274,31 +302,27 @@ function Opened(
       (requestedProfile !== null && (!initialProfile || wanted === null)));
   const canChooseEngine =
     file.file_type !== "stl" && wanted === null && installed.length > 1 && !catalog.isPending;
-  const ready = Boolean(pinned || restore || catalog.data?.profiles.length || canChooseEngine);
-  const mesh = useQuery({
-    queryKey: ["slicing", "plate", file.id, file.sha256, replay?.id ?? null],
-    queryFn: async ({ signal }) =>
-      file.file_type === "stl"
-        ? loadPlate(file, replay, signal)
-        : loadProject(file, replay, signal),
-    enabled: !missing && ready,
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-  });
+  const ready = Boolean(
+    pinned || restore || (catalog.isSuccess && catalog.data.profiles.length) || canChooseEngine,
+  );
+  const mesh = usePlateGeometry(file, replay, !missing && ready);
   if (!pinned && loading) return <Loading />;
   if (missing || !engine || !ready)
     return (
-      <Setup {...props} error={setupError} retry={refresh} missing={missing} offline={offline}>
-        {(selected || !handoff.engine) && installed.length > 1 && (
+      <Setup
+        {...props}
+        error={setupError}
+        retry={refresh}
+        missing={missing}
+        offline={offline}
+        hasDraft={!!selected?.draft}
+      >
+        {(selected || !handoff.engine) && installed.length > 0 && (
           <EnginePicker
             text={text}
             engines={installed}
             current={engine}
-            onSelect={(next) => {
-              if (selected) setSelected({ ...selected, id: next.id });
-              else setPreferred(next.id);
-            }}
+            onSelect={(next) => setSelected({ engine: next, draft: selected?.draft })}
           />
         )}
       </Setup>
@@ -325,7 +349,11 @@ function Opened(
   if (!mesh.data) return <Loading />;
   const imported = Array.isArray(mesh.data) ? null : mesh.data;
   const needsReview = imported && !replay && !accepted;
-  const catalogData = catalog.data ?? { profiles: [], printers: [], filaments: [] };
+  const catalogData = (!pinned && catalog.error ? null : catalog.data) ?? {
+    profiles: [],
+    printers: [],
+    filaments: [],
+  };
   if (!pinned) {
     setPinned({
       engine,
@@ -370,8 +398,10 @@ function Opened(
         engines={installed}
         catalog={catalogData}
         onEngine={(id, draft) => {
+          const next = installed.find((item) => item.id === id);
+          if (!next) return;
           setPinned(null);
-          setSelected({ id, draft });
+          setSelected({ engine: next, draft });
         }}
         fresh={() => openSlice(file)}
       />
