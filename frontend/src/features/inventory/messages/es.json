@@ -140,5 +140,9 @@
   "filamentProperties": "Propiedades del filamento",
   "sharedProfileFields": "Todos los miembros del espacio de trabajo pueden ver estos campos. Los cambios solo se aplican a las bobinas nuevas.",
   "fieldDefinitions": "Campos personalizados",
-  "definitionHelp": "Guarda un nombre y un tipo para bobinas, fabricantes y perfiles de filamento. Al eliminar la definición se conservan los valores y se siguen sugiriendo los campos en uso."
+  "definitionHelp": "Guarda un nombre y un tipo para bobinas, fabricantes y perfiles de filamento. Al eliminar la definición se conservan los valores y se siguen sugiriendo los campos en uso.",
+  "switchLocal": "Usar inventario local",
+  "switchConsent": "Hice una copia de Spoolman y comprobé la exportación. Cambiar definitivamente a PrintStash, borrar la conexión y mover las asignaciones manuales coincidentes.",
+  "switchBlocked": "Finaliza los trabajos, resuelve las revisiones y verifica las asignaciones manuales con bobinas activas. Elimina las asignaciones incompatibles.",
+  "switchChanged": "El inventario o las asignaciones cambiaron. Revisa la exportación de nuevo."
 }

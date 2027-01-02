@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { FormField } from "@/components/ui/form-field";
@@ -20,7 +21,7 @@ export function MigrationPreview() {
       <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
         {text("previewMigration")}
       </Button>
-      {open && <SnapshotDialog open previewOnly onClose={() => setOpen(false)} />}
+      {open && <SnapshotDialog open connected onClose={() => setOpen(false)} />}
     </InventoryTextContext>
   );
 }
@@ -28,15 +29,16 @@ export function MigrationPreview() {
 export function SnapshotDialog({
   open,
   onClose,
-  previewOnly = false,
+  connected = false,
 }: {
   open: boolean;
   onClose: () => void;
-  previewOnly?: boolean;
+  connected?: boolean;
 }) {
   const text = useInventoryText();
   const id = useId();
   const [rows, setRows] = useState<unknown[]>([]);
+  const [confirmed, setConfirmed] = useState(false);
   const [reading, setReading] = useState(false);
   const [problem, setProblem] = useState("");
   const preview = useSnapshotPreview();
@@ -47,6 +49,7 @@ export function SnapshotDialog({
   async function read(file: File | undefined) {
     setProblem("");
     setRows([]);
+    setConfirmed(false);
     write.reset();
     preview.reset();
     if (!file) return;
@@ -62,7 +65,8 @@ export function SnapshotDialog({
         return;
       }
       const result = await preview.mutateAsync(data);
-      if (!previewOnly && !result.feeds && result.conflicts.length === 0) setRows(data);
+      if (connected ? result.switch_token : !result.feeds && result.conflicts.length === 0)
+        setRows(data);
     } catch (error) {
       setProblem(
         error instanceof SyntaxError
@@ -77,27 +81,31 @@ export function SnapshotDialog({
   }
 
   function submit() {
-    write.mutate(rows, {
-      onSuccess: (receipt) => {
-        toast.success(
-          text("imported", {
-            created: formatNumber(receipt.created),
-            unchanged: formatNumber(receipt.unchanged),
-          }),
-        );
-        onClose();
+    if (connected && (!confirmed || !summary?.switch_token)) return;
+    write.mutate(
+      connected && summary?.switch_token ? { snapshot: rows, preview: summary.switch_token } : rows,
+      {
+        onSuccess: (receipt) => {
+          toast.success(
+            text("imported", {
+              created: formatNumber(receipt.created),
+              unchanged: formatNumber(receipt.unchanged),
+            }),
+          );
+          onClose();
+        },
+        onError: (error) => {
+          if (isUnknownOutcome(error)) {
+            setProblem(text("unconfirmed"));
+            return;
+          }
+          const code = parseApiError(error).status;
+          if (code === 409) setProblem(text(connected ? "switchChanged" : "importConflict"));
+          else if (code === 422) setProblem(text("badSnapshot"));
+          else setProblem(userMessage(error));
+        },
       },
-      onError: (error) => {
-        if (isUnknownOutcome(error)) {
-          setProblem(text("unconfirmed"));
-          return;
-        }
-        const code = parseApiError(error).status;
-        if (code === 409) setProblem(text("importConflict"));
-        else if (code === 422) setProblem(text("badSnapshot"));
-        else setProblem(userMessage(error));
-      },
-    });
+    );
   }
 
   return (
@@ -105,13 +113,23 @@ export function SnapshotDialog({
       open={open}
       onClose={onClose}
       dismissible={!busy}
-      title={text(previewOnly ? "previewMigration" : "importTitle")}
+      title={text(connected ? "previewMigration" : "importTitle")}
       footer={
         <>
           <Button variant="outline" type="button" disabled={busy} onClick={onClose}>
-            {previewOnly ? uiText("Close") : uiText("Cancel")}
+            {connected ? uiText("Close") : uiText("Cancel")}
           </Button>
-          {!previewOnly && (
+          {connected && summary?.switch_token && (
+            <Button
+              type="button"
+              disabled={busy || !confirmed || !rows.length}
+              loading={write.isPending}
+              onClick={submit}
+            >
+              {text("switchLocal")}
+            </Button>
+          )}
+          {!connected && (
             <Button
               type="button"
               loading={write.isPending}
@@ -136,12 +154,38 @@ export function SnapshotDialog({
           />
         </FormField>
         {summary && <SnapshotSummary summary={summary} />}
-        <p className="text-sm">
-          {text(previewOnly || summary?.feeds ? "previewNotice" : "snapshotNotice")}
-        </p>
+        {connected && summary?.switch_token ? (
+          <SwitchConsent confirmed={confirmed} onChange={setConfirmed} />
+        ) : (
+          <p className="text-sm">
+            {text(
+              connected && summary
+                ? "switchBlocked"
+                : connected || summary?.feeds
+                  ? "previewNotice"
+                  : "snapshotNotice",
+            )}
+          </p>
+        )}
         {problem && <ErrorState message={problem} />}
       </div>
     </Modal>
+  );
+}
+
+function SwitchConsent({
+  confirmed,
+  onChange,
+}: {
+  confirmed: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const text = useInventoryText();
+  return (
+    <label className="flex items-start gap-2 text-sm">
+      <Checkbox checked={confirmed} onChange={onChange} ariaLabel={text("switchConsent")} />
+      {text("switchConsent")}
+    </label>
   );
 }
 

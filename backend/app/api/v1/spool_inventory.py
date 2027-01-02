@@ -27,7 +27,12 @@ from app.schemas.spool_inventory import (
     SpoolUpdate,
     SpoolWeigh,
 )
-from app.schemas.spoolman_snapshot import ImportPreview, ImportReceipt, SpoolmanSnapshot
+from app.schemas.spoolman_snapshot import (
+    ImportPreview,
+    ImportReceipt,
+    InventorySwitch,
+    SpoolmanSnapshot,
+)
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])
 
@@ -147,3 +152,12 @@ def define_field(
 )
 def remove_field(field_id: UUID, actor: Admin, session: Database) -> None:
     stock.remove_field(session, actor, field_id)
+
+
+@router.post("/import/spoolman/switch", dependencies=[Depends(require_auth)])
+def switch_inventory(
+    payload: InventorySwitch, actor: Admin, session: Database
+) -> ImportReceipt:
+    return stock.import_snapshot(
+        session, actor, payload.snapshot, switch_token=payload.preview
+    )

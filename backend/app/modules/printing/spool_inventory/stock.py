@@ -30,7 +30,7 @@ from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.printing import print_spools, spoolman_editing
 from app.modules.printing.spool_consumption_admin import require_current_admin
-from app.modules.printing.spool_inventory import compat, ledger, source
+from app.modules.printing.spool_inventory import compat, ledger, migration, source
 from app.schemas.spool_compat import LengthUse, SpoolRecord, WeightUse
 from app.schemas.spool_inventory import (
     MAX_GRAMS,
@@ -149,11 +149,15 @@ def history(
 
 
 @contextmanager
-def _command(session: Session, actor: User) -> Generator[SystemConfig]:
+def _command(
+    session: Session, actor: User, *, switching: bool = False
+) -> Generator[SystemConfig]:
     """Hold the inventory lock under current authority; commit on success."""
     actor_id, auth_version = stored_id(actor), actor.auth_version
     with rollback_on_failure(session):
         begin_write(session, immediate=True)
+        if switching:
+            migration.lock_printers(session)
         config = source.lock(session)
         require_current_admin(session, actor_id, auth_version, lock=True)
         yield config
@@ -398,6 +402,9 @@ def preview_snapshot(session: Session, snapshot: SpoolmanSnapshot) -> ImportPrev
             conflicts.append(row.id)
     feeds, prints = source.compare_references(session, snapshot)
     return ImportPreview(
+        switch_token=migration.preview_token(session, snapshot)
+        if feeds is not None and not conflicts
+        else None,
         feeds=feeds,
         prints=prints,
         new=new,
@@ -409,11 +416,17 @@ def preview_snapshot(session: Session, snapshot: SpoolmanSnapshot) -> ImportPrev
 
 
 def import_snapshot(
-    session: Session, actor: User, snapshot: SpoolmanSnapshot
+    session: Session,
+    actor: User,
+    snapshot: SpoolmanSnapshot,
+    *,
+    switch_token: str | None = None,
 ) -> ImportReceipt:
     """Apply one source's opening balances without overwriting subsequent local work."""
-    created = 0
-    with _command(session, actor) as config:
+    opened: dict[int, LocalSpool] = {}
+    with _command(session, actor, switching=switch_token is not None) as config:
+        if switch_token is not None:
+            migration.disconnect(session, actor, config, snapshot, switch_token)
         source.activate_local(config)
         for row in snapshot.root:
             opening = row.opening()
@@ -427,8 +440,12 @@ def import_snapshot(
                 continue
             spool = _open(session, actor, opening, digest, reason=f"Spoolman #{row.id}")
             spool.archived = row.archived
-            created += 1
-    return ImportReceipt(created=created, unchanged=len(snapshot.root) - created)
+            opened[row.id] = spool
+        if switch_token is not None:
+            migration.transfer(session, actor, opened)
+    return ImportReceipt(
+        created=len(opened), unchanged=len(snapshot.root) - len(opened)
+    )
 
 
 def report_usage(

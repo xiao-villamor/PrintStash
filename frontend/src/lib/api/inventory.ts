@@ -68,14 +68,21 @@ export function searchProductCatalog(
 }
 
 export function importSpoolmanSnapshot(
-  rows: unknown[],
+  rows: unknown[] | { snapshot: unknown[]; preview: string },
 ): Promise<{ created: number; unchanged: number }> {
-  return sendJson(`${inventoryPath}/import/spoolman`, "POST", rows);
+  return sendJson(
+    Array.isArray(rows)
+      ? `${inventoryPath}/import/spoolman`
+      : `${inventoryPath}/import/spoolman/switch`,
+    "POST",
+    rows,
+  );
 }
 
 type ReferenceStatus = "matched" | "missing" | "archived" | "mismatch" | "unverified";
 
 export function previewSpoolmanSnapshot(rows: unknown[]): Promise<{
+  switch_token?: string;
   new: number;
   archived: number;
   active_grams: number;

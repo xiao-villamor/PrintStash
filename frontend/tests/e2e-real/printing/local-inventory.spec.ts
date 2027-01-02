@@ -27,6 +27,79 @@ async function attachReader(page: Page, frame: string) {
 }
 
 test.describe("Local inventory", () => {
+  test("a connected workshop switches verified manual feeds to local rolls", async ({ site }) => {
+    const shop = await openWorkshop(site, []);
+    await trackSpools(shop);
+    const { page, printer } = shop;
+    const [roll] = await read<{ id: number; filament_id: number; selection_target: string }[]>(
+      page,
+      "spoolman/spools",
+    );
+    const saved = await page.request.put(`/api/v1/printers/${printer.id}/material-state/manual`, {
+      data: {
+        slots: [
+          {
+            slot_key: "slot0",
+            label: "Rear holder",
+            state: "loaded",
+            material_type: "PLA",
+            spool_id: roll.id,
+            spool_filament_id: roll.filament_id,
+            spool_selection_target: roll.selection_target,
+          },
+        ],
+      },
+    });
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+    await page.goto("/materials");
+    await page.getByRole("button", { name: "Preview migration" }).click();
+    const dialog = page.getByRole("dialog", { name: "Preview migration" });
+    await dialog.getByLabel("Spoolman JSON file").setInputFiles({
+      name: "spools.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(
+        JSON.stringify([
+          {
+            id: roll.id + 1000,
+            archived: false,
+            filament: { id: 99, name: "Other", material: "PLA", weight: 1000 },
+            remaining_weight: 700,
+          },
+          {
+            id: roll.id,
+            archived: false,
+            filament: {
+              id: roll.filament_id,
+              name: "Verified blue",
+              material: "PLA",
+              weight: 1000,
+            },
+            remaining_weight: 330,
+          },
+        ]),
+      ),
+    });
+    const commit = dialog.getByRole("button", { name: "Switch to local inventory" });
+    await expect(commit).toBeDisabled();
+    await dialog.getByRole("checkbox").click();
+    await expect(commit).toBeEnabled();
+    await commit.click();
+    await expect(page.getByRole("row", { name: /Verified blue/ })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("row", { name: /Verified blue/ })).toContainText(/330\s*g/);
+    const material = await read<{
+      slots: { slot_key: string; spool_id: number; spool_name: string }[];
+    }>(page, `printers/${printer.id}/material-state`);
+    const feed = material.slots.find((row) => row.slot_key === "slot0");
+    expect(feed?.spool_name).toBe("Verified blue");
+    expect(feed?.spool_id).not.toBe(roll.id);
+    expect(await read(page, "spoolman")).toMatchObject({
+      enabled: false,
+      local_inventory: true,
+      write_enabled: false,
+    });
+  });
+
   test("a connected workshop can check saved feeds without changing inventory", async ({
     site,
   }) => {

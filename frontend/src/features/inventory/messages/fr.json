@@ -140,5 +140,9 @@
   "filamentProperties": "Propriétés du filament",
   "sharedProfileFields": "Ces champs sont visibles par tous les membres de cet espace. Les modifications concernent uniquement les nouvelles bobines.",
   "fieldDefinitions": "Champs personnalisés",
-  "definitionHelp": "Enregistrez un nom et un type pour les bobines, fabricants et profils de filament. Supprimer la définition conserve les valeurs et les suggestions des champs utilisés."
+  "definitionHelp": "Enregistrez un nom et un type pour les bobines, fabricants et profils de filament. Supprimer la définition conserve les valeurs et les suggestions des champs utilisés.",
+  "switchLocal": "Passer au stock local",
+  "switchConsent": "J’ai sauvegardé Spoolman et vérifié cet export. Passer définitivement à PrintStash, effacer la connexion et transférer les affectations manuelles correspondantes.",
+  "switchBlocked": "Terminez les travaux, résolvez les contrôles de stock et vérifiez les affectations manuelles aux bobines actives. Retirez les affectations incompatibles.",
+  "switchChanged": "Le stock ou les affectations ont changé. Vérifiez à nouveau l’export."
 }

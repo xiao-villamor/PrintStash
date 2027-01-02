@@ -417,6 +417,7 @@
     "app/modules/printing/spool_inventory/compat.py",
     "app/modules/printing/spool_inventory/ledger.py",
     "app/modules/printing/spool_inventory/metrics.py",
+    "app/modules/printing/spool_inventory/migration.py",
     "app/modules/printing/spool_inventory/source.py",
     "app/modules/printing/spool_inventory/specifications.py",
     "app/modules/printing/spool_inventory/stock.py",

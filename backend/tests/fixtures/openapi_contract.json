@@ -20001,6 +20001,17 @@
             ],
             "title": "Prints"
           },
+          "switch_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Token"
+          },
           "unchanged": {
             "title": "Unchanged",
             "type": "integer"
@@ -21209,6 +21220,25 @@
         ],
         "title": "InventorySource",
         "type": "string"
+      },
+      "InventorySwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "preview": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Preview",
+            "type": "string"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/SpoolmanSnapshot"
+          }
+        },
+        "required": [
+          "snapshot",
+          "preview"
+        ],
+        "title": "InventorySwitch",
+        "type": "object"
       },
       "IssuedAllocation": {
         "properties": {
@@ -74954,6 +74984,52 @@
           }
         ],
         "summary": "Preview Spoolman Snapshot",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/import/spoolman/switch": {
+      "post": {
+        "operationId": "switch_inventory_api_v1_inventory_import_spoolman_switch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InventorySwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Switch Inventory",
         "tags": [
           "inventory"
         ]

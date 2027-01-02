@@ -1101,6 +1101,102 @@ class TestSpoolmanSnapshot:
         )
         assert response.status_code == 403
 
+    def test_switch_remaps_manual_feeds_only_after_fresh_preview(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        make_system_config,
+        make_printer,
+    ):
+        config = make_system_config(
+            spoolman_base_url=SPOOLMAN_URL,
+            spoolman_enabled=True,
+            spoolman_write_enabled=True,
+        )
+        printer = make_printer("Bench")
+        slot = PrinterMaterialSlot(
+            printer_id=printer.id,
+            slot_key="rear",
+            label="Rear",
+            spool_id=18,
+            spool_filament_id=7,
+        )
+        db_session.add(slot)
+        db_session.commit()
+        rows = [{**self.item, "archived": False}]
+
+        def preview():
+            return client.post(
+                self.path + "/preview", headers=auth_headers, json=rows
+            ).json()
+
+        def switch(token):
+            return client.post(
+                self.path + "/switch",
+                headers=auth_headers,
+                json={"snapshot": rows, "preview": token},
+            )
+
+        first = preview()["switch_token"]
+        rows[0]["remaining_weight"] = 200
+        assert switch(first).status_code == 409
+        fresh = preview()["switch_token"]
+        slot.spool_filament_id = 8
+        db_session.add(slot)
+        db_session.commit()
+        assert "switch_token" not in preview()
+        assert switch(fresh).status_code == 409
+        db_session.refresh(config)
+        assert config.spoolman_enabled and config.spoolman_write_enabled
+        assert not db_session.exec(select(LocalSpool)).all()
+        slot.spool_filament_id = 7
+        db_session.add(slot)
+        db_session.commit()
+        token = preview()["switch_token"]
+        result = switch(token)
+        assert result.status_code == 200, result.text
+        assert switch(token).status_code == 409
+        db_session.expire_all()
+        roll = db_session.exec(select(LocalSpool)).one()
+        assert roll.id != 18 and roll.remaining_mg == 200000
+        assert (
+            slot.spool_id == roll.id
+            and slot.spool_filament_id is None
+            and slot.spool_name == "Blue"
+        )
+        assert config.local_inventory_enabled and not config.spoolman_enabled
+        assert not config.spoolman_write_enabled and config.spoolman_base_url is None
+
+    def test_new_print_blocks_a_previously_previewed_switch(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_system_config,
+        make_print_job,
+        make_file,
+        make_model,
+    ):
+        make_system_config(spoolman_base_url=SPOOLMAN_URL)
+        rows = [self.item]
+        url = self.path + "/preview"
+        token = client.post(url, headers=auth_headers, json=rows).json()["switch_token"]
+        make_print_job(make_file(make_model(), filename="pending.gcode"))
+        assert (
+            "switch_token"
+            not in client.post(url, headers=auth_headers, json=rows).json()
+        )
+        response = client.post(
+            self.path + "/switch",
+            headers=auth_headers,
+            json={"snapshot": rows, "preview": token},
+        )
+        assert response.status_code == 409
+        assert client.get(INVENTORY, headers=auth_headers).json() == {
+            "source": "spoolman",
+            "spools": [],
+        }
+
     def test_connected_preview_compares_live_feeds_without_reassigning_them(
         self,
         client: TestClient,

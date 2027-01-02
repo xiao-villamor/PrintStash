@@ -25,8 +25,10 @@ snapshot preview and import, monitoring and authenticated spool HTTP and WebSock
 With Spoolman connected, **Materials → Preview migration** compares the saved
 printer feeds and active print plans with a Spoolman JSON export. It lists
 each planned tool and flags selections from a different inventory, missing or archived rolls,
-different filament IDs and assignments that cannot be verified. The preview
-leaves the connection and printer assignments unchanged. After importing,
+different filament IDs and assignments that cannot be verified. Previewing leaves the connection and printer assignments unchanged.
+Once the queue is empty and reviews are settled, an administrator can
+[switch to local inventory](provider-support.md#switch-from-a-connected-spoolman-server)
+and transfer verified manual feeds in one transaction. After importing,
 operators can [pair existing NFC tags](../integrations/esp32-nfc/README.md#reuse-an-existing-tag)
 with local rolls without rewriting the tags.
 
@@ -45,7 +47,7 @@ The remaining goal is to support the workflows people rely on in Spoolman.
 
 - Connect printer adapters that expose measured per-tool lengths directly
   to multi-feed accounting. Verify real feed changes on hardware.
-- Transfer printer and queue assignments and verify imported tag mappings when
+- Transfer queued plans and verify imported tag mappings when
   an existing installation switches inventory owners.
 - Support printer clients that use the Spoolman API. Verify the workflows
   with Moonraker and OctoPrint, including reconnects and repeated reports.

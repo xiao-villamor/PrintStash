@@ -140,5 +140,9 @@
   "filamentProperties": "耗材属性",
   "sharedProfileFields": "工作区中的所有人都能查看这些字段。更改仅适用于新线盘。",
   "fieldDefinitions": "自定义字段",
-  "definitionHelp": "保存名称和类型，供线盘、制造商和耗材配置使用。删除定义会保留已有值，使用中的字段仍会出现在建议中。"
+  "definitionHelp": "保存名称和类型，供线盘、制造商和耗材配置使用。删除定义会保留已有值，使用中的字段仍会出现在建议中。",
+  "switchLocal": "切换到本地库存",
+  "switchConsent": "我已备份 Spoolman 并核实导出文件。永久切换到 PrintStash，清除连接并迁移匹配的手动分配。",
+  "switchBlocked": "完成任务和库存审核，核对手动分配与在用线盘，清除不支持的分配。",
+  "switchChanged": "库存或分配已更改。请重新预览导出文件。"
 }

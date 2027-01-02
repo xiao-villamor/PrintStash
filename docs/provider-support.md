@@ -612,6 +612,28 @@ this record and save. For example, a manufacturer’s recommended drying time
 and the actual time on a roll can use the same numeric field with different
 values. Archived rolls also supply suggestions.
 
+### Switch from a connected Spoolman server
+
+Back up PrintStash and Spoolman. Finish queued and active prints and settle
+pending stock reviews. Pause any external writers before exporting current
+balances. In **Materials → Preview migration**, open the JSON export described
+below. Include every manually assigned roll in the first file. Each must be
+active and match both the saved spool ID and the filament ID. Clear any
+unverified links or unsupported assignments first. Printer-reported numbers
+from other inventories stay external.
+
+Check the printer names, feeds, balances and source server. The export does
+not prove which server produced it. Confirm the backup and choose **Switch
+to local inventory**. PrintStash checks the file and assignments again, clears
+the saved Spoolman URL and API key, disables write-back, imports balances and
+updates manual feeds to the new roll IDs in one transaction. A conflict leaves
+the connection and stock unchanged. Preview again after resolving it.
+
+The switch is permanent for this installation. It leaves Spoolman itself
+untouched. To revert, restore the PrintStash backup. Import any remaining
+pages through **Import from Spoolman**. Do not resume external writers
+against the old server if PrintStash now owns the stock.
+
 ### Import a Spoolman snapshot
 
 On an installation without a saved Spoolman connection, an administrator

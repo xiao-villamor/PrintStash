@@ -151,6 +151,9 @@ class FeedComparison(BaseModel):
 
 
 class ImportPreview(BaseModel):
+    switch_token: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     prints: list[PrintComparison] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -162,3 +165,9 @@ class ImportPreview(BaseModel):
     active_grams: float
     unchanged: int
     conflicts: list[int]
+
+
+class InventorySwitch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot: SpoolmanSnapshot
+    preview: str = Field(pattern=r"^[a-f0-9]{64}$")
