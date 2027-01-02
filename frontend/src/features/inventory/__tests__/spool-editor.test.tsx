@@ -39,7 +39,7 @@ async function fillRequired(dialog: Dialog) {
 }
 
 describe("AddSpoolDialog", () => {
-  it("reuses each name and type once without copying another roll's value", async () => {
+  it("reuses a field definition without copying its value", async () => {
     const specs = {
       price: null,
       diameter_mm: null,
