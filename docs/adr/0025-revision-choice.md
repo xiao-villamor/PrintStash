@@ -32,7 +32,18 @@ Two trials can produce identical G-code. A digest alone cannot tell which
 one moved back to a reserved name. The reservation for a previous name
 records the original slice ID alongside the digest. A [mounted scan](../../backend/app/modules/sources/external_library/mounted_changes.py)
 can reuse that name only for the same live Revision missing from its current
-location. The move checks the row again before changing its path.
+location. The move checks the row and the physical file again before changing
+its path. A timestamp change on the same file triggers a fresh digest check
+before taking the database writer.
+
+An unreserved path can hold an independent copy of a trial, or a rename
+that happened while the original was in Trash. A digest match within the
+same mount carries forward the review requirement, including for a pending
+write. It cannot establish the original slice ID or Design Version.
+[Discovery](../../backend/app/modules/sources/external_library/mounted_files.py)
+therefore indexes an unmatched copy as **Needs test** with manual promotion.
+It leaves the original Revision untouched. Other mounts have independent
+review histories.
 
 Moving a Model to Trash and restoring it only changes discovery for live
 Artifacts that follow the Model. A separately deleted Revision stays in

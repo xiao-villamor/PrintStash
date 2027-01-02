@@ -78,6 +78,12 @@ class PendingWriteback:
         row.reason = _MANUAL_REVISION
 
 
+def protects_trial(reason: str) -> bool:
+    return reason in {"pending_writeback", _MANUAL_REVISION} or reason.startswith(
+        "moved:"
+    )
+
+
 def former_trial_reason(ingestion_key: str | None) -> str | None:
     """Keep the original slice UUID losslessly in the 32-character reason."""
     match = re.fullmatch(r"slice:([0-9a-f]{32})", ingestion_key or "")

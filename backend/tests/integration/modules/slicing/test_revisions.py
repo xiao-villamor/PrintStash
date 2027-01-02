@@ -21,6 +21,7 @@ from app.db.models import (
     ExternalLibraryCollectionMode,
     ExternalLibraryTombstone,
     File,
+    FileRevisionStatus,
     FileType,
     Model,
     SliceStage,
@@ -550,6 +551,82 @@ class TestSave:
         assert not row.is_recommended
         (path,) = root.rglob("*.gcode")
         assert hashlib.sha256(path.read_bytes()).hexdigest() == preview.result.sha256
+
+    @pytest.mark.parametrize("state", ["live", "trashed", "pending"])
+    def test_discovery_of_matching_trial_bytes_requires_review(
+        self, db_session, mounted_preview, state
+    ):
+        actor, preview, library, root = mounted_preview
+        copy = root / "export.gcode"
+        trial = None
+        if state == "pending":
+            chunks, _ = service.open_download(db_session, actor, preview.id)
+            copy.write_bytes(b"".join(chunks))
+            db_session.add(
+                ExternalLibraryTombstone(
+                    library_id=library.id,
+                    source_key="pending.gcode",
+                    reason="pending_writeback",
+                    sha256=preview.result.sha256,
+                )
+            )
+            db_session.commit()
+        else:
+            saved = revisions.save(db_session, actor, preview.id)
+            assert saved.revision_file_id is not None
+            trial = db_session.get_one(File, saved.revision_file_id)
+            if state == "trashed":
+                library_revisions.remove_revision(
+                    db_session, actor, saved.model_id, saved.revision_file_id
+                )
+                Path(trial.path).rename(copy)
+            else:
+                shutil.copyfile(trial.path, copy)
+
+        summary = external_library.scan_library(library.id)
+
+        assert summary["added"] == 1
+        db_session.expire_all()
+        found = db_session.exec(select(File).where(File.path == str(copy))).one()
+        assert not found.is_recommended
+        assert found.manual_promotion_only
+        assert found.revision_status == FileRevisionStatus.NEEDS_TEST
+        assert found.sha256 == preview.result.sha256
+        assert found.ingestion_key != f"slice:{preview.id}"
+        if trial is not None:
+            assert found.id != trial.id
+            assert (trial.deleted_at is not None) == (state == "trashed")
+        _rescan(library.id)
+
+    @pytest.mark.parametrize("other_library", [False, True])
+    def test_discovery_outside_the_trial_scope_keeps_ordinary_recommendation(
+        self,
+        db_session,
+        mounted_preview,
+        make_external_library,
+        other_library,
+        tmp_path,
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        contents = Path(trial.path).read_bytes()
+        if other_library:
+            root = tmp_path / "separate"
+            root.mkdir()
+            library = make_external_library(root)
+        else:
+            contents += b"\n; independent print\n"
+        source = root / "ordinary.gcode"
+        source.write_bytes(contents)
+        db_session.commit()
+
+        assert external_library.scan_library(library.id)["added"] == 1
+
+        db_session.expire_all()
+        found = db_session.exec(select(File).where(File.path == str(source))).one()
+        assert found.is_recommended
+        assert not found.manual_promotion_only
 
     def test_removal_keeps_external_experiments_out_of_discovery(
         self, db_session, mounted_preview

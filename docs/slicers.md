@@ -55,6 +55,10 @@ assignments, paint and modifiers appear separately from movement. When an object
 changes number, the comparison shows both numbers. A dash marks a part added
 or removed between slices.
 
+On a mounted library, an extra copy of an experimental G-code file can appear
+under a different name. PrintStash keeps the copy as **Needs test** when
+its bytes match a trial on that mount. Review it before recommending it.
+
 An older result remains viewable when the installed engine or preset changes.
 Keep the matching engine and profile files to repeat that configuration.
 

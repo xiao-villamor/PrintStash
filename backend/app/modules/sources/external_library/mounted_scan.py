@@ -8,7 +8,7 @@ after matching moved files to the rows they used to be.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -213,7 +213,7 @@ def _scope_of(root: Path, relative_path: str | None) -> tuple[str, ...]:
 
 
 @contextmanager
-def _refusing_another_root() -> Iterator[None]:
+def _refusing_another_root() -> Generator[None]:
     """Stop the scan when the root is no longer the one it started with."""
     try:
         yield
@@ -405,6 +405,7 @@ def _index_files(
                         entry,
                         read_path=read_path,
                         homes=homes,
+                        trial_digests=changes.trial_digests,
                         blob_hash=changes.moves.hashes.get(path),
                     )
                     summary.added += 1

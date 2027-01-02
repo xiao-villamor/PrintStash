@@ -16,11 +16,14 @@ from app.db.models import (
     ExternalLibrary,
     ExternalLibraryCollectionMode,
     File,
+    FileRevisionStatus,
+    FileType,
 )
 from app.db.transactions import begin_write
 from app.modules.ingestion.ingestion import (
     ArtifactCommand,
     ExternalIndexed,
+    Revision,
     SourceDesign,
     persist_artifact,
 )
@@ -43,6 +46,7 @@ def index_mounted_file(
     *,
     read_path: Path,
     homes: ScanHomes,
+    trial_digests: frozenset[str],
     blob_hash: str | None = None,
 ) -> None:
     """Index a not-yet-known on-disk file as an external (in-place) artifact.
@@ -60,6 +64,8 @@ def index_mounted_file(
     if root not in source_path.parents:
         raise ExternalRootBindingError("mismatch", "path_outside_library_root")
     digest = blob_hash if blob_hash is not None else sha256_file(read_path)
+    file_type = SUFFIX_TO_FILE_TYPE[source_path.suffix.lower()]
+    trial = file_type == FileType.GCODE and digest in trial_digests
 
     def home() -> Collection | None:
         folder = collection_path_for(session, library, source_path)
@@ -77,7 +83,12 @@ def index_mounted_file(
             ),
             staged_path=source_path,
             original_filename=source_path.name,
-            file_type=SUFFIX_TO_FILE_TYPE[source_path.suffix.lower()],
+            file_type=file_type,
+            revision=Revision(
+                status=FileRevisionStatus.NEEDS_TEST, manual_promotion_only=True
+            )
+            if trial
+            else Revision(),
             blob_hash=digest,
             design=SourceDesign(digest),
             destination=ExternalIndexed(
