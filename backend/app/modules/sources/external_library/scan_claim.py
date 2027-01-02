@@ -100,6 +100,7 @@ class ScanClaim:
         if error is not None:
             summary.error = error
         summary.aborted = True
+        self.session.rollback()
         self.finish(summary, judgement=judgement)
         if self.job_context is not None:
             if summary.pending_removals is not None:

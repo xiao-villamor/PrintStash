@@ -25,7 +25,7 @@ from app.modules.ingestion.ingestion import StagedArtifact, commit_staged_artifa
 from app.modules.library import revisions, trash
 from app.modules.library.source_tombstones import PendingWriteback
 from app.modules.sources import external_library
-from app.modules.sources.external_library import mounted_scan
+from app.modules.sources.external_library import mounted_files, mounted_scan
 from app.modules.work.jobs import jobs
 from tests._env import use_local_storage
 from tests.factories.ops import build_job_context
@@ -253,3 +253,44 @@ class TestApplyMoves:
         found = db_session.exec(select(File).where(File.path == str(target))).one()
         assert found.sha256 == trial.sha256
         assert found.manual_promotion_only and not found.is_recommended
+
+    def test_an_aborted_move_leaves_the_original_export_usable(
+        self, db_session, trials, monkeypatch
+    ):
+        library_id, root, _, _ = trials
+        source = root / "export.gcode"
+        source.write_bytes(gcode_bytes("export"))
+        assert _scan(library_id)["added"] == 1
+        file = db_session.exec(select(File).where(File.path == str(source))).one()
+        assert file.is_recommended and not file.manual_promotion_only
+        identity = file.ingestion_key
+        PendingWriteback(library_id, "saving.gcode", file.sha256).reserve(db_session)
+        db_session.commit()
+        target = source.rename(root / "renamed.gcode")
+        prepare = mounted_files.prepare_trial_move
+        replacement = gcode_bytes("replacement")
+
+        def replace_before_verification(*args, **kwargs):
+            accepted = prepare(*args, **kwargs)
+            target.write_bytes(replacement)
+            return accepted
+
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                mounted_files, "prepare_trial_move", replace_before_verification
+            )
+            result = external_library.scan_library(library_id)
+
+        assert (
+            result["aborted"]
+            and result["error"] == "scan_failed: external_file_changed"
+        )
+        assert result["moved"] == 0
+        db_session.refresh(file)
+        assert file.path == str(source) and file.ingestion_key == identity
+        assert file.is_recommended and not file.manual_promotion_only
+        target.rename(source)
+        assert _scan(library_id)["updated"] == 1
+        db_session.refresh(file)
+        assert file.sha256 == hashlib.sha256(replacement).hexdigest()
+        assert file.is_recommended and not file.manual_promotion_only
