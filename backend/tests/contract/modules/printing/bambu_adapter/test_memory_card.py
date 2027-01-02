@@ -138,6 +138,29 @@ class TestOpenFile:
 
         assert failure.value.action_code == "bambu_ftps_size_mismatch"
 
+    @pytest.mark.parametrize(
+        ("quirk", "code"),
+        [
+            pytest.param(Quirk.FALSE_FAILURE, "bambu_ftps_server_rejected", id="426"),
+            pytest.param(Quirk.CONFIRMATION_LOST, "bambu_ftps_eof", id="lost-reply"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_withholds_the_last_block_until_confirmed(
+        self, card: FakeCard, printer, quirk, code
+    ):
+        card.files = {"timelapse/video_1.mp4": PROJECT}
+        card.quirks = {quirk}
+        opened = await printer.open_file(CardFolder.TIMELAPSE, "video_1.mp4")
+        received = []
+
+        with pytest.raises(ProviderError) as failure:
+            received.extend(opened.chunks)
+
+        assert failure.value.action_code == code
+        assert 0 < len(b"".join(received)) < len(PROJECT)
+        assert card.asked("RETR") == ["RETR timelapse/video_1.mp4"]
+
     @pytest.mark.parametrize("name", ["../secret.mp4", "/etc/a.mp4", "a\\b.mp4"])
     @pytest.mark.asyncio
     async def test_refuses_a_name_that_leaves_the_folder(

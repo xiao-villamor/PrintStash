@@ -25,6 +25,7 @@ from app.db.models import (
     User,
 )
 from tests.factories import build_printer
+from tests.fakes.bambu_card import Quirk
 from tests.fakes.bambu_printer import ACCESS_CODE, SERIAL, emulated_printer
 from tests.integration.api.v1.printers._helpers import grant_printer, user_headers
 
@@ -432,6 +433,17 @@ class TestSaveRecording:
         assert client.get(saved, headers=auth_headers).content == b"frames"
         assert client.delete(saved, headers=auth_headers).status_code == 204
         assert client.get(path, headers=auth_headers).json() is None
+
+    @pytest.mark.parametrize("quirk", [Quirk.FALSE_FAILURE, Quirk.CONFIRMATION_LOST])
+    def test_never_saves_an_unconfirmed_download(
+        self, client, path, auth_headers, select_video, outcome, emulated, quirk
+    ):
+        token = select_video()
+        emulated.card.quirks = {quirk}
+
+        assert outcome() == "failed"
+        assert client.get(f"{path}/{token}", headers=auth_headers).status_code == 404
+        assert emulated.card.files[f"timelapse/{VIDEO}"] == b"frames"
 
     @pytest.mark.parametrize("received", [b"fram", b"frames and more"])
     def test_a_copy_of_another_length_fails(

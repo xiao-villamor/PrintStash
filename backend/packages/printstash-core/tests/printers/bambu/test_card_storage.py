@@ -50,6 +50,10 @@ class Card(FakeFtpsClient):
     def voidcmd(self, command):
         self.calls.append(("voidcmd", command))
 
+    def voidresp(self):
+        self.calls.append(("voidresp",))
+        return "226 done"
+
     def transfercmd(self, command):
         self.calls.append(("transfercmd", command))
         return _Blocks(self.download)
@@ -295,6 +299,20 @@ class TestOpenFile:
         with pytest.raises(ProviderError, match="bambu_download_size_mismatch"):
             list(opened.chunks)
 
+    @pytest.mark.parametrize("size", [0, 3], ids=["empty", "one-block"])
+    @pytest.mark.asyncio
+    async def test_withholds_the_advertised_length_when_the_file_grows(self, size):
+        card = Card()
+        card.download, card.remote_size = CONTENT, size
+        opened = await _client(card).open_file(CardFolder.ROOT, "cube.3mf")
+        received = []
+
+        with pytest.raises(ProviderError, match="bambu_download_size_mismatch"):
+            received.extend(opened.chunks)
+
+        assert received == []
+        assert card.calls[-1] == ("close",)
+
     @pytest.mark.asyncio
     async def test_closes_the_connection_when_the_reader_leaves(self):
         card = Card()
@@ -302,6 +320,7 @@ class TestOpenFile:
         opened = await _client(card).open_file(CardFolder.ROOT, "cube.3mf")
         next(opened.chunks)
         opened.close()
+        assert ("voidresp",) not in card.calls
         assert card.calls[-1] == ("close",)
 
     @pytest.mark.asyncio

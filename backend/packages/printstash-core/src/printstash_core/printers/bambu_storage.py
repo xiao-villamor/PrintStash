@@ -5,7 +5,7 @@ from __future__ import annotations
 import socket
 import ssl
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import suppress
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from ftplib import (
@@ -304,11 +304,13 @@ def delete_once(ftp: FTP_TLS, path: str) -> None:
         raise ProviderError(DELETION_UNKNOWN, code=DELETION_UNKNOWN) from exc
 
 
-def open_download(ftp: FTP_TLS, path: str) -> CardDownload:
+def open_download(
+    ftp: FTP_TLS, path: str, *, classify: Callable[[BaseException], ProviderError]
+) -> CardDownload:
     """Start a transfer that the caller reads block by block.
 
-    The connection closes with the iterator, or with ``close`` when nobody reads
-    it. A transfer that ends early raises, so a short file never looks whole.
+    The last block is delivered only after the printer confirms the transfer.
+    The connection closes with the iterator, or with ``close`` when nobody reads it.
     """
     ftp.voidcmd("TYPE I")
     size = ftp.size(path)
@@ -320,17 +322,28 @@ def open_download(ftp: FTP_TLS, path: str) -> CardDownload:
 
     def chunks() -> Iterator[bytes]:
         received = 0
+        pending = b""
         try:
-            while block := data.recv(_BLOCK):
-                received += len(block)
-                yield block
+            with closing(data):
+                while block := data.recv(_BLOCK):
+                    received += len(block)
+                    if size is not None and received > size:
+                        break
+                    if pending:
+                        yield pending
+                    pending = block
             if size is not None and received != size:
                 raise ftps_error(
                     "bambu_download_size_mismatch",
                     action_code="bambu_ftps_size_mismatch",
                 )
+            ftp.voidresp()
+        except all_errors as exc:
+            raise classify(exc) from exc
         finally:
-            close()
+            ftp.close()
+        if pending:
+            yield pending
 
     return CardDownload(size, chunks(), close)
 

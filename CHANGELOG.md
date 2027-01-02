@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Bambu timelapses.** Print history now marks a copy as failed if the printer rejects the transfer or disconnects before confirming it, even when the file size matches.
+
 ## 0.19.0
 
 **Verify a backup before upgrading.** This release migrates the application

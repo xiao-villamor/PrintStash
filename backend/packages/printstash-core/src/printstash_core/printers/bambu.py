@@ -1158,7 +1158,7 @@ class BambuClient:
         def begin() -> CardDownload:
             ftp = self._connected_ftps()
             try:
-                return open_download(ftp, path)
+                return open_download(ftp, path, classify=self._classify_ftps_exception)
             except BaseException:
                 self._close_ftps(ftp)
                 raise

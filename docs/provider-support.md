@@ -1605,8 +1605,9 @@ needs a confirmation. It is refused if the file changed after you saw the list.
 **Save a timelapse.** In the printer’s history, select a completed run and open
 **Timelapse**. Check the run number and time. Download a candidate to inspect
 it if needed, then choose **Attach**. Printer administrators can save one MP4
-or AVI up to 512 MiB per run. Wait for the recording to finish first. A changed
-file or interrupted transfer requires a new selection.
+or AVI up to 512 MiB per run. Wait for the recording to finish first. If the
+file changes or the printer fails to confirm the transfer, select the recording
+again. The original stays on the card.
 
 Open **Timelapse** again to download the saved copy even without the card.
 Only printer administrators can access it. **Remove copy** lets you correct a

@@ -137,7 +137,7 @@ class _Session(socketserver.StreamRequestHandler):
         found = self.server.card.files.get(path)
         self.reply("550 no such file" if found is None else f"213 {len(found)}")
 
-    def do_retr(self, path: str) -> None:
+    def do_retr(self, path: str) -> bool | None:
         card = self.server.card
         found = card.files.get(path)
         if found is None:
@@ -147,7 +147,7 @@ class _Session(socketserver.StreamRequestHandler):
             found = found[: len(found) // 2]
         with self.data() as data:
             data.sendall(found)
-        self.reply("226 done")
+        return self.confirm_transfer()
 
     def do_stor(self, path: str) -> bool | None:
         card = self.server.card
@@ -175,6 +175,10 @@ class _Session(socketserver.StreamRequestHandler):
             card.files[path] = bytes(received[: len(received) // 2])
             self.reply("452 no space left")
             return None
+        return self.confirm_transfer()
+
+    def confirm_transfer(self) -> bool | None:
+        card = self.server.card
         if Quirk.CONFIRMATION_LOST in card.quirks:
             return False
         if Quirk.FALSE_FAILURE in card.quirks:
