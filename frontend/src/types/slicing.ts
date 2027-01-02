@@ -387,10 +387,16 @@ export interface SliceStatus extends SliceSummary {
   job_id: string | null;
 }
 
+export interface ObjectChange {
+  number: number;
+  fields: (keyof SliceOverrides | Exclude<keyof ObjectOptions, "overrides">)[];
+}
+
 export interface SliceComparison {
   left: SliceStatus;
   right: SliceStatus;
   changed_settings: string[];
+  changed_objects: ObjectChange[];
   source_changed: boolean;
   profile_changed: boolean;
   placement_changed: boolean;

@@ -41,6 +41,25 @@ identifiable. Neither a digest nor those checks prove shape equivalence.
 The browser origin and the need for review stay visible. A sessionless MCP
 caller can prepare that configuration and hand it to the editor.
 
+## Check calibration and changes of filament
+
+A nozzle can legitimately leave the bed during a purge. Treating every
+move before a layer marker as trusted would grant an uploaded program the
+same exception. For browser programs, the [motion verifier](../../backend/app/modules/slicing/browser_motion.py)
+marks normalized calibration fields with a byte excluded by the input
+grammar and checks the values separately. The pinned M1 preset has a raised
+front recess. Low travel past it needs a separating axis between the entire
+segment and the recess hull. Contact or an ambiguous intersection fails the
+[clearance check](../../backend/tests/unit/modules/slicing/test_browser_output.py).
+
+The [X1 Carbon adapter](../../integrations/orca-engine/orca_engine/changes.py)
+recognizes only complete, approved PLA or PETG tool-change sequences and
+verifies the variable slots, heights and waypoints separately. The machine
+writes heights with six significant figures. Its layer totals round to a
+micrometre, so exact string equality would reject valid support interfaces.
+[Native checks](../../integrations/orca-engine/smoke/advanced.py) compare the
+generated program to the reported assignments.
+
 ## Derive parts from one Artifact
 
 A STEP or 3MF file can contain the entire project. Storing only its exported
@@ -79,6 +98,12 @@ updates a transform once per frame and commits a single edit on release.
 The same plate, coordinate origin and viewing direction carry into Preview.
 The [pointer tests](../../frontend/src/features/slicing/__tests__/plate-gestures/pointer.test.ts)
 cover competing gestures, snapping and cancellation.
+
+In Preview a deep single layer might contain only a few hundred segments
+after hundreds of thousands of earlier segments. [Layer selection](../../frontend/src/lib/toolpath-lines.ts)
+moves the starting offset of the existing attributes. That keeps parallel
+color and geometry data aligned without uploading a second copy, and avoids
+processing all the hidden layers on each camera change.
 
 [Auto orient](../../frontend/src/features/slicing/orientation.ts) ranks
 candidate bases from a bounded sample. A large flat face may be only two

@@ -12,6 +12,7 @@ from app.core.conditional_edits import parse_if_match
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import LibraryRevision, User
+from app.db.scopes import live
 from app.modules.slicing import browser_runtime, policy, registry
 from app.schemas.editing import EditingBase, EditPrecondition
 from app.schemas.slicing import SliceValue, UnavailableSliceEngine
@@ -93,7 +94,7 @@ def update(
         allowed = session.exec(
             select(col(User.id)).where(
                 col(User.id) == actor.id,
-                col(User.deleted_at).is_(None),
+                live(User),
                 col(User.is_active).is_(True),
                 col(User.is_superuser).is_(True),
                 col(User.auth_version) == actor.auth_version,

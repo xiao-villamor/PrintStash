@@ -2,7 +2,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input, inputClasses } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import type { ExpertSettings, SliceSettings, SliceProfile } from "@/types/slicing";
-import { conflictingFans, expertGroups, expertOptions, validExpertValue } from "./expert";
+import {
+  conflictingFans,
+  expertGroups,
+  expertOptions,
+  validExpertValue,
+  finiteSetting,
+} from "./expert";
 import { SettingRow } from "./setting-row";
 import type { Group } from "./settings";
 import type { SliceText } from "./text";
@@ -27,7 +33,7 @@ export function ExpertRows({
   const effective = { ...defaults, ...expert };
   const options = expertOptions(profile);
   if (!defaults) return null;
-  function edit(key: keyof ExpertSettings, value: unknown) {
+  function edit(key: keyof ExpertSettings, value: ExpertSettings[keyof ExpertSettings]) {
     const next = { ...expert };
     if (value === undefined || value === defaults?.[key]) delete next[key];
     else Object.assign(next, { [key]: value });
@@ -43,7 +49,7 @@ export function ExpertRows({
       (key === "fan_min_speed" || key === "fan_max_speed") && conflictingFans(effective);
     const unsupported =
       field.kind === "filament" &&
-      typeof value === "number" &&
+      finiteSetting(value) &&
       value > (values.enable_support ? filamentCount : 0);
     const error = unsupported
       ? text("supportSlotInvalid")
@@ -90,7 +96,7 @@ export function ExpertRows({
               aria-label={label}
               required
               aria-invalid={Boolean(error) || fanError}
-              value={typeof value === "number" && Number.isFinite(value) ? value : ""}
+              value={finiteSetting(value) ? value : ""}
               className="h-8 w-22 px-2 py-1 font-mono"
               min={field.inherit ? 0 : field.min}
               max={field.max}
@@ -110,7 +116,10 @@ export function ExpertRows({
             className={cn(inputClasses, "h-8 px-2 py-1")}
             aria-label={label}
             value={String(value)}
-            onChange={(event) => edit(key, event.target.value)}
+            onChange={(event) => {
+              const next = field.choices.find((choice) => choice === event.target.value);
+              if (next !== undefined) edit(key, next);
+            }}
           >
             {field.choices.map((choice) => (
               <option value={choice} key={choice}>

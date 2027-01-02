@@ -9,7 +9,9 @@ slicer.
 
 1. Open a Model you can edit. In **Files**, choose **Slice** beside an STL,
    [3MF project or STEP file](#open-a-project). Check the dimensions in
-   millimetres. An STL does not declare its units.
+   millimetres. An STL does not declare its units. For an STL with color or
+   face attributes, export a plain STL or use a 3MF project to retain supported
+   assignments. PrintStash stops before converting an attributed STL.
 2. In **Prepare**, select an engine and a saved printer or printer profile.
    A saved printer needs a matching model and nozzle. Choose the filament and
    process. Select a compatible loaded spool for the material estimate.
@@ -48,7 +50,8 @@ previews expire after 24 hours by default. A saved result keeps its source hash,
 engine and preset identities, effective settings, positions and estimates.
 Open a result and switch to **Prepare** to change it. Editing invalidates the
 current preview. Slice again and use **Compare slices** in history to see
-changes to settings, layout, time, material and cost. An older result remains
+changes to settings, layout, time, material and cost. Object overrides, filament
+assignments, paint and modifiers appear separately from movement. An older result remains
 viewable when the installed engine or preset changes. Keep the matching engine
 and profile files if you want to repeat that configuration.
 
@@ -57,7 +60,8 @@ and profile files if you want to repeat that configuration.
 For 3MF, review the parts, dimensions, plates, filament assignments and warnings.
 **Open project** restores the placements, supported settings, paint and
 modifiers that PrintStash can read with the selected profile. Choose another
-profile if the project needs more features. **Open geometry only** uses the
+engine or profile in the import dialog if the project needs more features.
+**Open geometry only** uses the
 parts and plate layouts with the selected preset. Check the result before
 slicing. Unsupported project data stays in the original file. A G-code-only
 3MF has no model to prepare. Project scripts never run.

@@ -1,9 +1,8 @@
 """Sparse process controls bounded separately from the required slicing settings."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypedDict
 
 from pydantic import ConfigDict, Field, StrictBool, StrictFloat, StrictInt, with_config
-from typing_extensions import TypedDict
 
 Percent = Annotated[StrictInt, Field(ge=0, le=100)]
 Flow = Annotated[StrictInt, Field(ge=1, le=100)]

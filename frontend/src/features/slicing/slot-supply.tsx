@@ -2,7 +2,7 @@ import { inputClasses } from "@/components/ui/input";
 import { uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import type { FilamentSlot, SliceCatalog, SlotMaterial } from "@/types/slicing";
-import { materialOptions } from "./materials";
+import { resolveSlot } from "./materials";
 import type { SliceText } from "./text";
 
 interface Props {
@@ -13,40 +13,12 @@ interface Props {
   onChange: (slot: FilamentSlot) => void;
 }
 
-function resolve(slot: FilamentSlot, catalog: SliceCatalog, printerId: number | null) {
-  const profile = catalog.profiles.find(
-    (item) => item.id === slot.profile_id && item.sha256 === slot.profile_sha256,
-  );
-  if (!profile) return null;
-  const { supply } = slot;
-  const loaded = supply && "feed_id" in supply ? supply : null;
-  const price = supply && "filament_profile_id" in supply ? supply : null;
-  return materialOptions(
-    catalog,
-    profile,
-    {
-      printer_id: printerId,
-      feed_id: loaded?.feed_id ?? null,
-      filament_profile_id: price?.filament_profile_id ?? null,
-    },
-    loaded?.spool_id,
-  );
-}
-
-export function slotSupplyValid(
-  slot: FilamentSlot,
-  catalog: SliceCatalog,
-  printerId: number | null,
-) {
-  return resolve(slot, catalog, printerId)?.stale === false;
-}
-
 function key(supply: SlotMaterial) {
   return "feed_id" in supply ? `feed:${supply.feed_id}` : `profile:${supply.filament_profile_id}`;
 }
 
 export function SlotSupply({ slot, catalog, printerId, text, onChange }: Props) {
-  const options = resolve(slot, catalog, printerId);
+  const options = resolveSlot(slot, catalog, printerId);
   const { supply, ...base } = slot;
   if (!supply && !options?.feeds.length && !options?.materials.length) return null;
   const choices = [

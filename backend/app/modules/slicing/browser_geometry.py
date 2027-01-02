@@ -56,11 +56,15 @@ def _measure(
     low = np.full(3, np.inf)
     high = np.full(3, -np.inf)
     try:
-        for facets in stl_reader.iter_stl_blocks(path, limits):
+        for facets in stl_reader.iter_stl_blocks(path, limits, require_plain=True):
             checkpoint()
             points = np.einsum("ij,kj->ki", rotation, facets.reshape((-1, 3)))
             low = np.minimum(low, points.min(axis=0))
             high = np.maximum(high, points.max(axis=0))
+    except stl_reader.STLAttributes as exc:
+        raise OperationError(
+            "slicing_unsupported_color", kind=ErrorKind.UNPROCESSABLE
+        ) from exc
     except (OSError, stl_reader.InvalidSTL) as exc:
         raise OperationError(
             "slicing_invalid_source", kind=ErrorKind.UNPROCESSABLE

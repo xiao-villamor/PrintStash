@@ -17,6 +17,31 @@ import {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("inspectSource", () => {
+  function mesh() {
+    const count = 65537;
+    const bytes = new Uint8Array(84 + count * 50);
+    new DataView(bytes.buffer).setUint32(80, count, true);
+    return bytes;
+  }
+
+  it.each([
+    { offset: 1, data: new TextEncoder().encode("cOlOr=") },
+    { offset: 71, data: new TextEncoder().encode("mATERIAL=") },
+    { offset: -2, data: new Uint8Array([0x01]) },
+    { offset: -1, data: new Uint8Array([0x80]) },
+  ])("rejects a material-bearing STL before mesh conversion", async ({ offset, data }) => {
+    const bytes = mesh();
+    bytes.set(data, offset < 0 ? bytes.length + offset : offset);
+    await expect(inspectSource(new Blob([bytes]), bytes.length)).rejects.toMatchObject({
+      code: "slicing_unsupported_color",
+    });
+  });
+  it("accepts an attribute-free binary STL across chunk boundaries", async () => {
+    const bytes = mesh();
+    bytes.set(new TextEncoder().encode("solid cyan"));
+    bytes[bytes.length - 3] = 0xff;
+    await expect(inspectSource(new Blob([bytes]), bytes.length)).resolves.toBeUndefined();
+  });
   it("rejects forged binary triangle counts", async () => {
     const bytes = new ArrayBuffer(134);
     new DataView(bytes).setUint32(80, 0xffffffff, true);

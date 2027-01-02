@@ -37,15 +37,15 @@ function pack(mask: Uint8Array, layer: PaintLayer): EditPlate {
   return { kind: "object", changes: layer === "colors" ? { colors } : { supports } };
 }
 
-function rgb(hex: string) {
+function triangleBytes(hex: string) {
   const { r, g, b } = new Color(hex);
   return new Uint8Array([r, g, b, r, g, b, r, g, b].map((channel) => Math.round(channel * 255)));
 }
 
 export function paintLayer(piece: Piece, tones: PaintColors, active: PaintLayer | null) {
   const count = piece.source.positions.length / 9;
-  const slots = [rgb(tones.base), ...tones.slots.map(rgb)];
-  const markers = [null, rgb(tones.enforce), rgb(tones.block)];
+  const slots = [triangleBytes(tones.base), ...tones.slots.map(triangleBytes)];
+  const markers = [null, triangleBytes(tones.enforce), triangleBytes(tones.block)];
   const colors = new Uint8Array(count);
   const supports = new Uint8Array(count);
   for (const { first, last, filament } of piece.pose.colors ?? [])

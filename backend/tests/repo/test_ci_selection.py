@@ -374,6 +374,18 @@ class TestSelection:
             "backend:contract",
         }
 
+    def test_checks_the_optional_companion_with_the_backend_contract(self) -> None:
+        assert selection.select(["integrations/orca-companion/companion.py"]) == {
+            "backend:repository",
+            "backend:contract",
+        }
+
+    def test_exercises_the_engine_setup_link_when_its_guide_changes(self) -> None:
+        assert selection.select(["docs/slicers.md"]) == {
+            "backend:repository",
+            "frontend-tests",
+        }
+
     def test_a_backend_change_runs_every_backend_suite(self) -> None:
         assert _left_out("backend/app/modules/library/models.py") == {
             "frontend",

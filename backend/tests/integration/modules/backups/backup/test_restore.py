@@ -77,10 +77,10 @@ from tests.integration._backup_harness import (
 from tests.integration._restore_interruption import Past, a_vault_with_a_past
 
 
-def _stage_job_file(session, actor, path, kind, state):
+def _stage_job_file(session, actor, path, kind, state, *, expired=False):
     job = build_job(session, owner=actor, kind=kind, state=state)
     path.write_bytes(b"staged file")
-    staging_leases.create_job_lease(
+    lease = staging_leases.create_job_lease(
         session,
         job_id=job.id,
         owner_user_id=actor.id,
@@ -88,20 +88,23 @@ def _stage_job_file(session, actor, path, kind, state):
         size_bytes=path.stat().st_size,
         sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
     )
+    if expired:
+        lease.expires_at = utcnow() - timedelta(hours=1)
     session.commit()
 
 
 class TestStagedSlices:
-    def test_restores_around_idle_slice_files(self, backup_env):
+    @pytest.mark.parametrize(
+        "state", [JobState.COMPLETED, JobState.CANCELLED, JobState.FAILED]
+    )
+    def test_restores_around_idle_slice_files(self, backup_env, state):
         seed_model_with_blob(backup_env, name="Before", content=b"original")
         archive = creation.create_backup()
         seed_model_with_blob(backup_env, name="Later", content=b"later")
         preview = backup_env.root / "preview.gcode"
         with backup_env.new_session() as session:
             actor = build_user(session)
-            _stage_job_file(
-                session, actor, preview, JobKind.SLICING_SLICE, JobState.COMPLETED
-            )
+            _stage_job_file(session, actor, preview, JobKind.SLICING_SLICE, state)
             extra = staging.stage(actor, "body.stl", io.BytesIO(box_stl(5, 6, 8)))
             source = staging.resolve(actor, extra)
 
@@ -110,6 +113,22 @@ class TestStagedSlices:
         assert read_model_names(backup_env) == ["Before"]
         assert preview.read_bytes() == b"staged file"
         assert source.read_bytes() == box_stl(5, 6, 8)
+
+    @pytest.mark.parametrize("kind", [JobKind.SLICING_SLICE, JobKind.INGESTION_UPLOAD])
+    @pytest.mark.parametrize("state", ACTIVE_JOB_STATES, ids=lambda state: state.value)
+    def test_refuses_to_replace_an_active_job_input(self, backup_env, kind, state):
+        archive = creation.create_backup()
+        seed_model_with_blob(backup_env, name="Current", content=b"current")
+        upload = backup_env.root / "incoming.gcode"
+        with backup_env.new_session() as session:
+            actor = build_user(session)
+            _stage_job_file(session, actor, upload, kind, state, expired=True)
+
+        with pytest.raises(RestoreConflictError, match="1 staging lease"):
+            restore.restore_backup(archive.id)
+
+        assert read_model_names(backup_env) == ["Current"]
+        assert upload.read_bytes() == b"staged file"
 
     @pytest.mark.parametrize("state", ACTIVE_JOB_STATES, ids=lambda state: state.value)
     def test_refuses_to_replace_a_claimed_extra(self, backup_env, state):
@@ -141,7 +160,8 @@ class TestStagedSlices:
 
         assert path.read_bytes() == box_stl(5, 6, 8)
 
-    def test_retains_upload_protection_alongside_idle_previews(self, backup_env):
+    @pytest.mark.parametrize("state", [JobState.QUEUED, JobState.FAILED])
+    def test_retains_upload_protection_alongside_idle_previews(self, backup_env, state):
         archive = creation.create_backup()
         preview = backup_env.root / "preview.gcode"
         upload = backup_env.root / "upload.stl"
@@ -150,9 +170,7 @@ class TestStagedSlices:
             _stage_job_file(
                 session, actor, preview, JobKind.SLICING_SLICE, JobState.COMPLETED
             )
-            _stage_job_file(
-                session, actor, upload, JobKind.INGESTION_UPLOAD, JobState.QUEUED
-            )
+            _stage_job_file(session, actor, upload, JobKind.INGESTION_UPLOAD, state)
 
         with pytest.raises(RestoreConflictError, match="1 staging lease"):
             restore.restore_backup(archive.id)

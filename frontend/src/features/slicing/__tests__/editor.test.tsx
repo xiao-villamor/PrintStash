@@ -17,6 +17,7 @@ import { boxSoup } from "@/test-support/meshes";
 import type {
   FilamentSlot,
   ObjectOptions,
+  SliceCatalog,
   SliceInput,
   SliceProfile,
   SlicingEngine,
@@ -59,6 +60,7 @@ interface OpenOptions {
   object?: ObjectOptions;
   slots?: FilamentSlot[];
   primaryFeed?: boolean;
+  printers?: SliceCatalog["printers"];
 }
 function open(options: OpenOptions = {}) {
   const user = userEvent.setup();
@@ -88,7 +90,11 @@ function open(options: OpenOptions = {}) {
       status={replay}
       engine={provider}
       engines={[provider]}
-      catalog={{ ...sliceCatalog, profiles: [profile, other, fine] }}
+      catalog={{
+        ...sliceCatalog,
+        printers: options.printers ?? sliceCatalog.printers,
+        profiles: [profile, other, fine],
+      }}
       imported={options.imported}
       onSelect={noop}
       onEngine={noop}
@@ -317,5 +323,45 @@ describe("Volumes", () => {
     const input = await validate();
     expect(input.objects).toHaveLength(2);
     expect(input.objects[1].modifiers).toBeUndefined();
+  });
+});
+
+describe("Changing printer supplies", () => {
+  function openLoaded() {
+    const saved = sliceCatalog.printers[0];
+    const external = saved.feeds[0];
+    const tray = { ...external, id: "ams:1", label: "Tray 1", spool_id: null, spool_name: null };
+    const printers = [7, 8].map((id) => ({
+      ...saved,
+      id,
+      name: "Printer " + id,
+      feeds: [external, tray],
+    }));
+    const slots = [
+      stored[0],
+      { ...stored[1], supply: { feed_id: tray.id, spool_id: null } },
+      { ...paletteSlot(profile, "#11AA44"), supply: { filament_profile_id: 12 } },
+    ];
+    return open({ replay: true, primaryFeed: true, slots, printers });
+  }
+  it("drops physical supplies when printers share tray names", async () => {
+    const { user, validate, tools } = openLoaded();
+    await user.selectOptions(label("Printer"), "printer:8");
+    expect(label("Loaded spool")).toHaveValue("");
+    await tools("Filaments");
+    expect(label("Material cost · #AA3344")).toHaveValue("");
+    expect(label("Material cost · #11AA44")).toHaveValue("profile:12");
+    await user.click(button("Back to print settings"));
+    const configuration = await validate();
+    expect(configuration).toMatchObject({ printer_id: 8, feed_id: null, spool_id: null });
+    expect(configuration.filaments?.[1]).toEqual(stored[1]);
+    expect(configuration.filaments?.[2].supply).toEqual({ filament_profile_id: 12 });
+  });
+  it("keeps secondary feeds when changing the primary spool on the same printer", async () => {
+    const { user, validate } = openLoaded();
+    await user.selectOptions(label("Loaded spool"), "");
+    const configuration = await validate();
+    expect(configuration).toMatchObject({ printer_id: 7, feed_id: null, spool_id: null });
+    expect(configuration.filaments?.[1].supply).toEqual({ feed_id: "ams:1", spool_id: null });
   });
 });

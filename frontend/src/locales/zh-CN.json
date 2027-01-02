@@ -9813,7 +9813,7 @@
   "slicing_browser_output": "G-code 与确认的浏览器配置不一致。请重新切片。",
   "slicing_browser_spacing": "浏览器切片引擎无法计算该模型的线间距。请尝试将层高设为 0.20 毫米或更低。",
   "slicing_invalid_source": "请检查 STL、3MF 或 STEP 文件和尺寸，每个文件不超过 50 MiB。",
-  "slicing_unsupported_color": "此 STL 包含单材料切片无法保留的颜色或面属性。请导出不含这些数据的 STL 文件后再继续。",
+  "slicing_unsupported_color": "请导出不带属性的 STL 文件后继续。要保留受支持的材料分配，请打开原始 3MF 项目。",
   "slicing_invalid_plate": "请检查对象位置、打印范围和间距。",
   "slicing_needs_support": "请调整悬垂部分的方向或启用支撑。",
   "slicing_spool_changed": "装入的料盘已更换。请重新选择料盘。",

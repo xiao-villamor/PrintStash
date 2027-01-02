@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ReadFailure } from "@/components/read-failure";
 import { Button } from "@/components/ui/button";
 import { inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
@@ -8,11 +10,14 @@ import { cn } from "@/lib/utils";
 import type { SliceProfile, SliceCatalog, SlicingEngine, ProjectSource } from "@/types/slicing";
 import type { PlateBook } from "./plate-book";
 import { noticeText } from "./notices";
+import { catalogOptions } from "./queries";
+import { engineDisplayLabel, installedEngine } from "./engine-preference";
 import { chooseImportProfile, prepareProject } from "./project";
 import type { LoadedProject } from "./sources";
 import type { SliceText } from "./text";
 
 export interface AcceptedProject {
+  engine: SlicingEngine;
   book: PlateBook;
   profile: SliceProfile;
   defaults: SliceProfile["defaults"];
@@ -23,33 +28,89 @@ interface Props {
   initialProfile?: SliceProfile;
   text: SliceText;
   data: LoadedProject;
-  catalog: SliceCatalog;
+  engines: SlicingEngine[];
   engine: SlicingEngine;
   onAccept: (value: AcceptedProject) => void;
   back: () => void;
 }
 
-export function ProjectReview({
+function ProjectContents({ data: { manifest }, text }: Pick<Props, "data" | "text">) {
+  return (
+    <ul className="max-h-44 divide-y overflow-y-auto">
+      {manifest.plates.map((plate) => (
+        <li key={plate.number} className="flex items-start justify-between gap-5 py-2">
+          <span className="max-w-40 truncate font-medium">
+            {plate.name ?? text("plateNumber", { number: plate.number })}
+          </span>
+          <div className="min-w-0 flex-1 text-right">
+            {plate.objects.map(({ source }, index) => {
+              const part = manifest.parts[source];
+              return (
+                <div key={index} className="flex justify-end gap-3">
+                  <span className="truncate">{part.name}</span>
+                  <span className="shrink-0 text-muted-foreground tabular-nums">
+                    {text("dimensions", {
+                      x: formatNumber(part.width),
+                      y: formatNumber(part.depth),
+                      z: formatNumber(part.height),
+                    })}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function profileOptions(catalog: SliceCatalog, text: SliceText) {
+  const labels = catalog.profiles.map((profile) =>
+    [
+      profile.machine_model,
+      text("millimeters", { value: formatNumber(profile.nozzle_mm) }),
+      profile.material,
+      profile.process,
+    ].join(" · "),
+  );
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return catalog.profiles.map(({ id }, index) => {
+    const label = labels[index];
+    return (
+      <option key={id} value={id}>
+        {counts.get(label) === 1 ? label : [label, id].join(" · ")}
+      </option>
+    );
+  });
+}
+
+function ReviewSettings({
   text,
   data,
-  catalog,
   engine,
+  initialProfile,
+  catalog,
   onAccept,
   back,
-  initialProfile,
-}: Props) {
+}: Omit<Props, "engines"> & { catalog: SliceCatalog }) {
   const { manifest } = data;
-  const [picked, setPicked] = useState<string | null>(initialProfile?.id ?? null);
-  const profile =
-    catalog.profiles.find((row) => row.id === picked) ??
-    chooseImportProfile(manifest, catalog.profiles);
-  const prepared = prepareProject(data, profile, catalog, engine, "project");
+  const [picked, setPicked] = useState(
+    () => initialProfile ?? chooseImportProfile(manifest, catalog.profiles),
+  );
+  const profile = catalog.profiles.find(
+    (row) => row.id === picked.id && row.sha256 === picked.sha256,
+  );
+  const prepared = profile ? prepareProject(data, profile, catalog, engine, "project") : null;
   const isStep = manifest.format === "step";
   function open(geometry = false) {
+    if (!profile || !prepared || (!geometry && prepared.incompatible)) return;
     const { book } = geometry
       ? prepareProject(data, profile, catalog, engine, "geometry")
       : prepared;
     onAccept({
+      engine,
       book,
       profile,
       defaults: profile.defaults,
@@ -57,100 +118,143 @@ export function ProjectReview({
     });
   }
   return (
+    <>
+      <label className="field-label block space-y-1">
+        <span className="text-xs font-medium text-muted-foreground">{text("profile")}</span>
+        <select
+          aria-label={text("profile")}
+          className={cn(inputClasses, "h-9 w-full truncate")}
+          value={profile?.id ?? ""}
+          onChange={(event) => {
+            const next = catalog.profiles.find((row) => row.id === event.currentTarget.value);
+            if (next) setPicked(next);
+          }}
+        >
+          {!profile && (
+            <option value="" disabled>
+              {uiText("Unavailable")}
+            </option>
+          )}
+          {profileOptions(catalog, text)}
+        </select>
+      </label>
+      {manifest.filaments.length > 0 && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          {manifest.filaments.map((slot) => (
+            <span key={slot.slot} className="inline-flex items-center gap-1.5">
+              {slot.color && (
+                <span
+                  className="size-3 rounded-sm border"
+                  style={{ backgroundColor: slot.color }}
+                />
+              )}
+              {slot.slot} · {slot.name ?? slot.material ?? text("filament")}
+            </span>
+          ))}
+        </div>
+      )}
+      {prepared && prepared.notices.length > 0 && (
+        <ul className="list-disc space-y-1 ps-4 text-sm text-muted-foreground">
+          {prepared.notices.map((item) => (
+            <li key={item}>{noticeText(text, item)}</li>
+          ))}
+        </ul>
+      )}
+      {prepared?.incompatible && (
+        <p role="alert" className="text-sm font-medium">
+          {text("reviewIncompatible")}
+        </p>
+      )}
+      {!profile && <p role="alert">{text("engineMissing")}</p>}
+      <div className="flex flex-wrap justify-end gap-2 pt-1">
+        <Button size="sm" variant="ghost" onClick={back}>
+          {uiText("Cancel")}
+        </Button>
+        {!isStep && prepared && (
+          <Button size="sm" variant="outline" onClick={() => open(true)}>
+            {text("openGeometry")}
+          </Button>
+        )}
+        {prepared && !prepared.incompatible && (
+          <Button size="sm" onClick={() => open()}>
+            {text("openProject")}
+          </Button>
+        )}
+      </div>
+    </>
+  );
+}
+
+export function ProjectReview(props: Props) {
+  const { text, data, engines, engine: initial, back, initialProfile } = props;
+  const [selected, setSelected] = useState(initial);
+  const current = installedEngine(engines, selected);
+  const catalog = useQuery(catalogOptions(current?.id ?? null));
+  const ready = current && !catalog.error && catalog.data?.profiles.length ? catalog.data : null;
+  return (
     <Modal
       open
       onClose={back}
-      title={text(isStep ? "reviewStep" : "review3mf")}
+      title={text(data.manifest.format === "step" ? "reviewStep" : "review3mf")}
       description={text("projectSafe")}
       className="max-w-xl"
     >
       <div className="space-y-4 text-sm">
-        <ul className="max-h-44 divide-y overflow-y-auto">
-          {manifest.plates.map((plate) => (
-            <li key={plate.number} className="flex items-start justify-between gap-5 py-2">
-              <span className="max-w-40 truncate font-medium">
-                {plate.name ?? text("plateNumber", { number: plate.number })}
-              </span>
-              <div className="min-w-0 flex-1 text-right">
-                {plate.objects.map(({ source }, index) => {
-                  const part = manifest.parts[source];
-                  return (
-                    <div key={index} className="flex justify-end gap-3">
-                      <span className="truncate">{part.name}</span>
-                      <span className="shrink-0 text-muted-foreground tabular-nums">
-                        {text("dimensions", {
-                          x: formatNumber(part.width),
-                          y: formatNumber(part.depth),
-                          z: formatNumber(part.height),
-                        })}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </li>
-          ))}
-        </ul>
-        <label className="block space-y-1">
-          <span className="text-xs font-medium text-muted-foreground">{text("profile")}</span>
-          <select
-            className={cn(inputClasses, "h-9 w-full truncate")}
-            value={profile.id}
-            onChange={(event) => setPicked(event.target.value)}
-          >
-            {catalog.profiles.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.machine_model} · {row.nozzle_mm} mm · {row.material} · {row.process}
-              </option>
-            ))}
-          </select>
-        </label>
-        {manifest.filaments.length > 0 && (
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {manifest.filaments.map((slot) => (
-              <span key={slot.slot} className="inline-flex items-center gap-1.5">
-                {slot.color && (
-                  <span
-                    className="size-3 rounded-sm border"
-                    style={{ backgroundColor: slot.color }}
-                  />
-                )}
-                {slot.slot} · {slot.name ?? slot.material ?? text("filament")}
-              </span>
-            ))}
-          </div>
-        )}
-        {prepared.notices.length > 0 && (
-          <ul className="list-disc space-y-1 ps-4 text-sm text-muted-foreground">
-            {prepared.notices.map((item) => (
-              <li key={item}>{noticeText(text, item)}</li>
-            ))}
-          </ul>
-        )}
-        {prepared.incompatible && (
-          <p role="alert" className="text-sm font-medium">
-            {text("reviewIncompatible")}
-          </p>
-        )}
-        <div className="flex flex-wrap justify-end gap-2 pt-1">
-          <Button size="sm" variant="ghost" onClick={back}>
-            {uiText("Cancel")}
-          </Button>
-          {!isStep && (
-            <Button
-              size="sm"
-              variant={prepared.incompatible ? "default" : "outline"}
-              onClick={() => open(true)}
+        <ProjectContents data={data} text={text} />
+        {(engines.length > 1 || !current) && (
+          <label className="field-label block space-y-1">
+            <span className="text-xs font-medium text-muted-foreground">{text("engine")}</span>
+            <select
+              aria-label={text("engine")}
+              className={cn(inputClasses, "h-9 w-full truncate")}
+              value={current?.id ?? ""}
+              onChange={(event) => {
+                const next = engines.find((row) => row.id === event.currentTarget.value);
+                if (next) setSelected(next);
+              }}
             >
-              {text("openGeometry")}
-            </Button>
-          )}
-          {!prepared.incompatible && (
-            <Button size="sm" onClick={() => open()}>
-              {text("openProject")}
-            </Button>
-          )}
-        </div>
+              {!current && (
+                <option disabled value="">
+                  {uiText("Unavailable")}
+                </option>
+              )}
+              {engines.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {engineDisplayLabel(engines, row)} ·{" "}
+                  {row.execution ? text(row.execution) : row.version}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {current && ready ? (
+          <ReviewSettings
+            {...props}
+            key={current.id}
+            engine={current}
+            initialProfile={current.id === initial.id ? initialProfile : undefined}
+            catalog={ready}
+          />
+        ) : (
+          <>
+            {catalog.error ? (
+              <ReadFailure
+                title={text("unavailable")}
+                error={catalog.error}
+                onRetry={() => void catalog.refetch()}
+              />
+            ) : current && catalog.isPending ? (
+              <p role="status">{uiText("Loading…")}</p>
+            ) : (
+              <p role="alert">{text("engineMissing")}</p>
+            )}
+            <div className="flex justify-end">
+              <Button size="sm" variant="ghost" onClick={back}>
+                {uiText("Cancel")}
+              </Button>
+            </div>
+          </>
+        )}
       </div>
     </Modal>
   );

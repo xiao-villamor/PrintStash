@@ -585,3 +585,158 @@ class TestBrowserOutput:
             )
         )
         _reject(tmp_path, corrupted, plan, model_height_mm=0.6)
+
+    @pytest.mark.parametrize("machine", [X1, M1])
+    @pytest.mark.parametrize(
+        "descent",
+        ["G1 Z.1\nG1 X105 Y100", "G1 X105 Y100 Z.1 F360", "G3 Z.1 I2 J0 P1 F360"],
+        ids=["vertical", "diagonal", "helical"],
+    )
+    def test_rejects_descent_through_a_deposited_layer(
+        self, tmp_path, monkeypatch, machine, descent
+    ):
+        text = browser_program(monkeypatch, machine).replace(
+            DEPOSIT, f"{DEPOSIT}\nG1 Z.8\n{descent}\nG1 Z.2"
+        )
+        _reject(tmp_path, text, _plan(machine))
+
+    @pytest.mark.parametrize(
+        ("move", "dip"),
+        [("G1 Z.3", "G1 Z.1"), ("G1 Z.4", "G1 Z.2")],
+        ids=["model", "support"],
+    )
+    def test_keeps_clearance_across_layer_changes(
+        self, tmp_path, intermediate, move, dip
+    ):
+        text, plan = intermediate
+        text = text.replace(move, dip + "\n" + move)
+        _reject(tmp_path, text, plan, model_height_mm=0.4)
+
+    @pytest.mark.parametrize("machine", [X1, M1])
+    @pytest.mark.parametrize(
+        "lift", ["G1 Z.8", "G3 Z.8 I2 J0 P1 F360"], ids=["linear", "helical"]
+    )
+    def test_accepts_hops_back_to_the_printed_plane(
+        self, tmp_path, monkeypatch, machine, lift
+    ):
+        text = browser_program(monkeypatch, machine).replace(
+            DEPOSIT,
+            f"G1 X125 Y100 E.5\n{lift}\nG1 X110 Y100 F5000\nG1 Z.2\nG1 F1200\nG1 X125 Y100 E.5",
+        )
+        result = _inspect(tmp_path, text, _plan(machine)).result
+        assert result.layers == 1
+        assert result.grams == (0.10 if machine == M1 else 0.34)
+        assert result.sha256 == program_digest(text)
+
+    @pytest.mark.parametrize(
+        "variant",
+        [
+            "stationary-layer",
+            "orphan",
+            "repeated",
+            "excess",
+            "retraction",
+            "other-machine",
+        ],
+    )
+    def test_rejects_unproven_stationary_extrusion(
+        self, tmp_path, monkeypatch, variant
+    ):
+        machine = M1 if variant == "other-machine" else X1
+        text = browser_program(monkeypatch, machine)
+        residual = "G1 X100 Y100 E.00002\n"
+        arc = "G2 X125 Y100 I12.5 J0 E1"
+        if variant == "stationary-layer":
+            replacement = "G1 X100 Y100 E.00015\n" * 10_000
+            text = text.replace("110.71", "111.21")
+        elif variant == "orphan":
+            replacement = DEPOSIT + "\nG1 X125 Y100 E.00002"
+        elif variant == "repeated":
+            replacement = residual * 2 + arc
+        elif variant == "excess":
+            replacement = "G1 X100 Y100 E.00015\n" + arc
+        elif variant == "retraction":
+            replacement = (
+                residual + "G2 X125 Y100 I12.5 J0 E-.25\nG1 E.25\nG1 X100 Y100 E1"
+            )
+        else:
+            replacement = residual + arc
+        _reject(tmp_path, text.replace(DEPOSIT, replacement), _plan(machine))
+
+    def test_accepts_a_rounded_start_only_with_a_real_fitted_arc(
+        self, tmp_path, program
+    ):
+        text = program.replace(
+            DEPOSIT, "G1 X100 Y100 E.00002\nG2 X125 Y100 I12.5 J0 E1"
+        )
+        result = _inspect(tmp_path, text).result
+        assert result.layers == 1
+        assert result.grams == 0.34
+        assert result.sha256 == program_digest(text)
+
+    @pytest.mark.parametrize(
+        "path",
+        ["G1 X100.000001 Y100 E.00015", "G3 X100 Y100 I.000001 J0 E.00015"],
+        ids=["linear", "arc"],
+    )
+    def test_rejects_disproportionate_extrusion_along_micro_paths(
+        self, tmp_path, program, path
+    ):
+        _reject(tmp_path, program.replace(DEPOSIT, path + "\n" + DEPOSIT))
+
+    def test_accepts_a_full_circular_deposition(self, tmp_path, program):
+        text = program.replace(DEPOSIT, "G2 X100 Y100 I12.5 J0 E1")
+        result = _inspect(tmp_path, text).result
+        assert result.layers == 1
+        assert result.grams == 0.34
+
+    @pytest.mark.parametrize("machine", [X1, M1])
+    def test_rejects_a_one_second_estimate_for_four_hundred_millimetres(
+        self, tmp_path, monkeypatch, machine
+    ):
+        text = browser_program(monkeypatch, machine)
+        text = (
+            text.replace("1m 50s", "1s")
+            .replace("2m\n", "1s\n")
+            .replace("10s\n", "1s\n")
+            .replace("M73 P0 R2", "M73 P0 R0")
+            .replace("G1 F1200", "G1 F60")
+            .replace(DEPOSIT, "G1 X180 Y100 E.2\nG1 X20 Y100 E.4\nG1 X180 Y100 E.4")
+        )
+        _reject(tmp_path, text, _plan(machine))
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            (DEPOSIT, "G1 X230 Y100 F60\nG1 X100 Y100\nG1 F1200\n" + DEPOSIT),
+            (DEPOSIT, "G1 F60\nG2 X100 Y100 I25 J0 E1"),
+            (DEPOSIT, "G3 Z.6 I25 J0 P1 F60\nG1 Z.2\nG1 F1200\n" + DEPOSIT),
+            (DEPOSIT, "G1 Z100 F60\nG1 Z.2\nG1 F1200\n" + DEPOSIT),
+            (DEPOSIT, "G1 F30\n" + "G1 E-.4\nG1 E.4\n" * 100 + "G1 F1200\n" + DEPOSIT),
+            ("G1 X100 Y100 F5000", "G1 X100 Y100"),
+            ("1m 50s", "1s"),
+        ],
+        ids=[
+            "travel",
+            "circle",
+            "helix",
+            "vertical",
+            "retraction",
+            "missing-feed",
+            "model-time",
+        ],
+    )
+    def test_accounts_for_the_complete_motion_duration(
+        self, tmp_path, program, before, after
+    ):
+        _reject(tmp_path, program.replace(before, after))
+
+    def test_permits_whole_second_rounding(self, tmp_path, program):
+        text = (
+            program.replace("1m 50s", "3s")
+            .replace("2m\n", "3s\n")
+            .replace("10s\n", "3s\n")
+            .replace("M73 P0 R2", "M73 P0 R0")
+        )
+        result = _inspect(tmp_path, text).result
+        assert result.seconds == 3

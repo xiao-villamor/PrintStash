@@ -5,9 +5,12 @@ import { formatDuration, formatGrams, formatNumber } from "@/lib/format";
 import { formatMoney } from "@/lib/currency";
 import { formatEnergy } from "@/lib/electricity";
 import type { FileRead } from "@/types";
-import { expertOptions, expertGroups } from "./expert";
+import { expertOptions, expertGroups, finiteSetting } from "./expert";
 import type {
+  ColorRange,
   ExpertSettings,
+  SliceModifier,
+  SupportRange,
   SliceComparison,
   SliceResult,
   SliceSettings,
@@ -205,18 +208,140 @@ function placement(status: SliceStatus, index: number, text: SliceText) {
   });
 }
 
+function changedPaint(
+  text: SliceText,
+  first: (SupportRange | ColorRange)[],
+  second: (SupportRange | ColorRange)[],
+): [string, string] {
+  const count = Math.max(first.length, second.length);
+  let index = 0;
+  while (index < count && sameMark(first[index], second[index])) index++;
+  function describe(ranges: (SupportRange | ColorRange)[]) {
+    const current = ranges[index];
+    if (!current) return "—";
+    const mode =
+      "filament" in current
+        ? text("slotName", { number: current.filament })
+        : text(current.mode === "block" ? "paintBlock" : "paintEnforce");
+    const start = formatNumber(current.first + 1);
+    const end = formatNumber(current.last + 1);
+    const ids = start === end ? "#" + start : "#" + start + "–" + end;
+    const total = ranges.reduce((sum, range) => sum + range.last - range.first + 1, 0);
+    return [mode, ids, text("paintCount", { count: total })].join(" · ");
+  }
+  return [describe(first), describe(second)];
+}
+
+function sameMark(a?: SupportRange | ColorRange, b?: SupportRange | ColorRange) {
+  if (!a || !b || a.first !== b.first || a.last !== b.last) return false;
+  return "filament" in a
+    ? "filament" in b && a.filament === b.filament
+    : "mode" in b && a.mode === b.mode;
+}
+
+function modifierValue(text: SliceText, status: SliceStatus, box?: SliceModifier) {
+  if (!box) return "—";
+  const { settings } = status.plan.configuration;
+  const effective = { ...settings, ...box.overrides };
+  const labels = fields.flatMap((field) => {
+    if (!box.overrides || !(field.key in box.overrides)) return [];
+    const [label, value] = setting(text, field, effective, effective);
+    return [label + " " + value];
+  });
+  return [
+    text(box.kind),
+    text("dimensions", {
+      x: formatNumber(box.width),
+      y: formatNumber(box.depth),
+      z: formatNumber(box.height),
+    }),
+    text("objectCoordinates", {
+      x: formatNumber(box.x),
+      y: formatNumber(box.y),
+      z: formatNumber(box.z),
+    }),
+    ...labels,
+  ].join(" · ");
+}
+
+function objectRows(text: SliceText, { changed_objects, left, right }: SliceComparison) {
+  const rows: Row[] = [];
+  for (const change of changed_objects) {
+    const index = change.number - 1;
+    const name = text("objectNumber", { number: change.number }) + " · ";
+    const a = left.plan.configuration.objects[index];
+    const b = right.plan.configuration.objects[index];
+    for (const key of change.fields) {
+      switch (key) {
+        case "filament":
+          rows.push([
+            name + text("partObjectFilament"),
+            text("slotName", { number: a.filament ?? 1 }),
+            text("slotName", { number: b.filament ?? 1 }),
+          ]);
+          break;
+        case "colors":
+        case "supports":
+          rows.push([
+            name +
+              text("partPaint") +
+              " · " +
+              text(key === "colors" ? "paintColor" : "supportMode"),
+            ...changedPaint(text, a[key] ?? [], b[key] ?? []),
+          ]);
+          break;
+        case "modifiers": {
+          const count = Math.max(a.modifiers?.length ?? 0, b.modifiers?.length ?? 0);
+          for (let box = 0; box < count; box++) {
+            const before = modifierValue(text, left, a.modifiers?.[box]);
+            const after = modifierValue(text, right, b.modifiers?.[box]);
+            if (before !== after)
+              rows.push([
+                name + text("partModifiers") + " · " + formatNumber(box + 1),
+                before,
+                after,
+              ]);
+          }
+          break;
+        }
+        default: {
+          const field = fields.find((item) => item.key === key);
+          if (!field) continue;
+          const [label, one, two, delta] = setting(
+            text,
+            field,
+            { ...left.plan.configuration.settings, ...a.overrides },
+            { ...right.plan.configuration.settings, ...b.overrides },
+          );
+          rows.push([
+            name + label,
+            a.overrides?.[key] === undefined ? text("plateDefault", { value: one }) : one,
+            b.overrides?.[key] === undefined ? text("plateDefault", { value: two }) : two,
+            delta,
+          ]);
+        }
+      }
+    }
+  }
+  return rows;
+}
+
 function expertRows(text: SliceText, { left, right, changed_settings }: SliceComparison): Row[] {
   const options = expertOptions(left.plan.profile);
   function show(entry: SliceStatus, key: keyof ExpertSettings) {
     const value =
       entry.plan.configuration.settings.expert?.[key] ?? entry.plan.profile.expert_defaults?.[key];
     if (value === undefined) return "—";
-    if (typeof value === "boolean") return text(value ? "active" : "inactive");
-    if (typeof value === "string") return text(value === "top" ? "ironTop" : value);
     const field = options[key];
+    if (field.kind === "flag") return text(value === true ? "active" : "inactive");
+    if (field.kind === "select") {
+      const choice = field.choices.find((item) => item === value);
+      return choice === undefined ? "—" : text(choice === "top" ? "ironTop" : choice);
+    }
+    if (!finiteSetting(value)) return "—";
     if (field.kind === "filament")
       return value === 0 ? text("supportAutomatic") : text("slotName", { number: value });
-    const unit = field.kind === "number" ? field.unit : undefined;
+    const unit = field.unit;
     return formatNumber(value) + (unit === "%" ? "%" : unit ? " " + unit : "");
   }
   return Object.values(expertGroups)
@@ -304,6 +429,7 @@ export function Differences({
     ...(detail ? [...inputs, ...batchCosts(text, a, b)] : []),
     ...profileRows(text, comparison, files, profile),
     ...expertRows(text, comparison),
+    ...objectRows(text, comparison),
     ...settings.map((field) =>
       setting(text, field, left.plan.configuration.settings, right.plan.configuration.settings),
     ),

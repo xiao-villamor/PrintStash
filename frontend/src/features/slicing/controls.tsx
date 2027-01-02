@@ -221,8 +221,8 @@ export function Controls(props: ProcessProps) {
             <TabBar
               variant="section"
               label={text("processSettings")}
-              className="mx-0 justify-between gap-0 border-y"
-              tabClassName="text-xs"
+              className="-mx-1.5 max-w-none justify-between gap-0 border-y"
+              tabClassName="text-xs [&>span]:px-1"
               tabs={tabs}
               active={active}
               onChange={setActive}

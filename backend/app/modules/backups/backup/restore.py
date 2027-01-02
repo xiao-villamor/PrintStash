@@ -45,6 +45,7 @@ from app.modules.storage.capacity import (
     CapacityManager,
     CapacityReservationHandle,
 )
+from app.modules.work.jobs import active_job_predicate
 from app.runtime.maintenance import (
     RestoreConflictError,
     begin_restore_maintenance,
@@ -201,17 +202,22 @@ def _require_no_unfinished_upload(backup_id: str) -> None:
     A completed ZIP inspection keeps its archive for an optional file selection. It is
     idle review state, not an unfinished upload: an inspection in the restored
     snapshot can still hand those bytes to a selection Job, and the fence prevents
-    that handoff from racing the swap. A slice preview and its temporary meshes
-    are also idle unless an active Job still needs one of those meshes.
+    that handoff from racing the swap. Slice uploads and temporary meshes are
+    disposable after settlement. An active Job still owns its inputs even if
+    its lease deadline passed while it was waiting for a worker.
     """
-    completed_review = (
+    active_owner = select(Job.id).where(active_job_predicate())
+    retained_review = (
         select(Job.id)
         .where(
             Job.id == StagingLease.job_id,
-            col(Job.kind).in_(
-                (JobKind.INGESTION_ARCHIVE_INSPECT, JobKind.SLICING_SLICE)
+            or_(
+                col(Job.kind) == JobKind.SLICING_SLICE,
+                and_(
+                    col(Job.kind) == JobKind.INGESTION_ARCHIVE_INSPECT,
+                    col(Job.state) == JobState.COMPLETED,
+                ),
             ),
-            Job.state == JobState.COMPLETED,
         )
         .exists()
     )
@@ -222,11 +228,12 @@ def _require_no_unfinished_upload(backup_id: str) -> None:
             .select_from(StagingLease)
             .where(
                 or_(
+                    col(StagingLease.job_id).in_(active_owner),
                     col(StagingLease.id).in_(claimed),
                     and_(
                         col(StagingLease.expires_at) > utcnow(),
                         col(StagingLease.slice_filename).is_(None),
-                        ~completed_review,
+                        ~retained_review,
                     ),
                 )
             )

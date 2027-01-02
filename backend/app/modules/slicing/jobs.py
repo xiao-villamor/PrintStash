@@ -146,9 +146,10 @@ def _complete(
                 or plan.client_output.sha256 != outcome.result.sha256
             ):
                 raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
-            lease = staging.retained_output(
+            staging.retained_output(
                 session, ctx.job_id, row.owner_user_id, outcome.result.sha256
             )
+            lease = staging_leases.renew_job_lease(session, job_id=ctx.job_id)
         staging.retain_sources(
             session, user, plan.extras, lease.expires_at, active_job_id=ctx.job_id
         )
@@ -253,6 +254,13 @@ def _slice(ctx: JobContext) -> None:
         ctx.finish(JobOutcome.FAILED, error="slicing_failed", retryable=False)
 
 
+def _expire_upload(session: Session, row: SliceRequest) -> None:
+    """Keep cleanup transactional. The staging owner reclaims exact bytes after commit."""
+    if row.job_id is not None:
+        for lease in staging_leases.job_leases(session, row.job_id):
+            lease.expires_at = utcnow()
+
+
 def _cancel(session: Session, subject: str) -> None:
     row = repository.request(session, subject, lock=True)
     if row is None:
@@ -260,12 +268,14 @@ def _cancel(session: Session, subject: str) -> None:
     if row.stage not in repository.ACTIVE:
         raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
     row.stage = SliceStage.CANCELLED
+    _expire_upload(session, row)
 
 
 def _failed(session: Session, subject: str, error: str) -> None:
     row = repository.request(session, subject, lock=True)
     if row is None or row.stage not in repository.ACTIVE:
         return
+    _expire_upload(session, row)
     if error in {"slicing_cancelled", "cancelled_by_user"}:
         row.stage = SliceStage.CANCELLED
         return

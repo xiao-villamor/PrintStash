@@ -8,9 +8,6 @@ from enum import Enum, auto
 from .palette import PURGE_MM3, Palette
 from .profiles import NOZZLE_MM3, supports_multicolor
 
-# The hashes cover every park, pulse, temperature and return movement of the two
-# reviewed 2.5.3 outputs. Slot numbers, Z, acceleration and waypoints are checked
-# separately. A comment or a partial match never authorizes an off-bed move.
 _SEQUENCES = {
     "PLA": "4f8d983a67f9adb308bf4d49855c7337a9216c324d42ad7c76259979965ab7f1",
     "PETG": "1e6aef2f79417f6335d311a0e1c61bf281404aa07c31f8e9f254c5a30d249fe9",
@@ -224,8 +221,6 @@ class ToolChanges:
         ):
             raise ValueError("Unexpected layer height")
         z = float(raw)
-        # Statistics round to micrometres. Independent support heights and the
-        # corresponding lift are each written with six significant figures.
         if not 0 < z <= self.height or abs(z - self.layers[layer - 1]) > 0.000501:
             raise ValueError("Layer height differs from statistics")
         self.park_z = float(f"{z + 3:.6g}")

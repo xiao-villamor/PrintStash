@@ -24,6 +24,15 @@ export function engineDisplayLabel(engines: readonly NamedEngine[], engine: Name
   return duplicate ? `${label} (${engine.id})` : label;
 }
 
+export function installedEngine(engines: SlicingEngine[], selected: SlicingEngine) {
+  return engines.find(
+    (row) =>
+      row.id === selected.id &&
+      row.binary_sha256 === selected.binary_sha256 &&
+      row.provider_sha256 === selected.provider_sha256,
+  );
+}
+
 function scope() {
   const user = getUser();
   if (!user) return null;

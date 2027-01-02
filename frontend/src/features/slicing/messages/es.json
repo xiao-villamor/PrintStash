@@ -399,7 +399,7 @@
   "reviewStep": "Abrir modelo STEP",
   "projectFailed": "No se pudo abrir el proyecto",
   "openGeometry": "Abrir solo geometría",
-  "reviewIncompatible": "Este perfil no admite todas las asignaciones. Elige otro compatible o abre solo las formas y posiciones.",
+  "reviewIncompatible": "Esta configuración pierde algunas asignaciones. Elige un motor o perfil compatible. «Solo geometría» conserva las formas y las posiciones.",
   "import_settings": "Algunos ajustes proceden del perfil seleccionado. Revísalos antes de laminar.",
   "import_metadata": "Los metadatos adicionales se conservan en el archivo original.",
   "import_materials": "Comprueba los filamentos. Los perfiles instalados pueden diferir de los materiales originales.",
@@ -425,5 +425,8 @@
   "supportSlotInvalid": "Activa los soportes y elige un filamento disponible, o selecciona Automático.",
   "multimaterial": "Multimaterial",
   "manageFilaments": "Gestionar filamentos",
-  "manageSlots": "Gestionar filamentos · {count}"
+  "manageSlots": "Gestionar filamentos · {count}",
+  "plateDefault": "{value} · Valor de la placa",
+  "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
+  "attributedStl": "El STL incluye colores o datos de las caras"
 }

@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import type { ModelRead } from "@/types";
 import type { SliceStatus } from "@/types/slicing";
 import { printerCommands } from "../harness/installation";
-import { collapseNavigationSidebar, openModelPage, uploadModel } from "../util";
+import { boxStl, collapseNavigationSidebar, openModelPage, uploadModel } from "../util";
 import { expect, SOURCE_ADMIN, test } from "./fixtures";
 import type { Page } from "../helpers";
 
@@ -88,7 +88,7 @@ async function openCube(page: Page) {
     meshFile: {
       name: `${name}.stl`,
       mimeType: "model/stl",
-      buffer: await readFile("../testdata/Calibration Cube.stl"),
+      buffer: Buffer.from(boxStl(name, [0, 0, 0], [20, 20, 20])),
     },
   });
   await openModelPage(page, name);
@@ -181,6 +181,51 @@ test.describe("Optional slicing", () => {
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Back to model" }).click();
     await expect(page.getByRole("button", { name: "Open in slicer" })).toBeVisible();
+  });
+
+  test("shows every process tab within the German inspector", async ({ site }) => {
+    const installation = await site.install("german", SOURCE_ADMIN, await projectRunner());
+    const page = await site.signIn(installation, SOURCE_ADMIN);
+    await openCube(page);
+    await page.getByRole("radio", { name: "Expert", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "Multimaterial" })).toBeVisible();
+    await page.evaluate(() => localStorage.setItem("printstash.locale", "de"));
+    await page.reload();
+    const tabs = page.getByRole("tablist", { name: "Druckeinstellungen" });
+    await expect(tabs.getByRole("tab")).toHaveCount(6);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await tabs.evaluate((list) => list.scrollWidth - list.clientWidth)).toBe(0);
+    const other = tabs.getByRole("tab", { name: "Sonstiges" });
+    await other.click();
+    await expect(other).toHaveAttribute("aria-selected", "true");
+    expect(await tabs.evaluate((list) => list.scrollLeft)).toBe(0);
+    expect(printerCommands(installation.home)).toEqual([]);
+  });
+
+  test("explains why colored STL requires a plain export", async ({ site }) => {
+    const installation = await site.install("attributed", SOURCE_ADMIN, runner);
+    const page = await site.signIn(installation, SOURCE_ADMIN);
+    const name = `colored-${Date.now()}`;
+    await uploadModel(page, name, {
+      gcode: false,
+      meshFile: {
+        name: name + ".stl",
+        mimeType: "model/stl",
+        buffer: await readFile("../testdata/Calibration Cube.stl"),
+      },
+    });
+    await openModelPage(page, name);
+    await collapseNavigationSidebar(page);
+    await page.getByRole("button", { name: "Slice", exact: true }).click();
+    await expect(
+      page.getByText("This STL contains color or face data", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/Export a plain STL to continue/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Slice plate", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to model" }).click();
+    await expect(page.getByRole("button", { name: "Slice", exact: true })).toBeVisible();
+    expect(printerCommands(installation.home)).toEqual([]);
   });
 
   test("restores every plate from the reviewed slice", async ({ site }) => {

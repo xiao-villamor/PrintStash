@@ -1,10 +1,20 @@
 from app.core.errors import ErrorKind, OperationError
-from app.schemas.slicing import SliceComparison, SlicePlan, SliceStatus
+from app.schemas.slicing import (
+    ObjectChange,
+    ObjectField,
+    PlateObject,
+    SliceComparison,
+    SlicePlan,
+    SliceStatus,
+)
 
 type _Source = tuple[int, int, int, str, str] | str
 
 
-def _assignments(plan: SlicePlan) -> tuple[tuple[_Source, dict[str, object]], ...]:
+type _Placement = tuple[_Source, tuple[float, float, float, float, float, float]]
+
+
+def _assignments(plan: SlicePlan) -> tuple[_Placement, ...]:
     artifact = (
         plan.model_id,
         plan.design_version_id,
@@ -24,10 +34,28 @@ def _assignments(plan: SlicePlan) -> tuple[tuple[_Source, dict[str, object]], ..
     return tuple(
         (
             source_key(obj.source),
-            obj.model_dump(exclude={"source"}),
+            (obj.x, obj.y, obj.rx, obj.ry, obj.rz, obj.scale),
         )
         for obj in plan.configuration.objects
     )
+
+
+def _changed_fields(left: PlateObject, right: PlateObject) -> tuple[ObjectField, ...]:
+    before, after = dict(left.overrides or {}), dict(right.overrides or {})
+    changed = [
+        ObjectField(key)
+        for key in dict.fromkeys((*before, *after))
+        if before.get(key) != after.get(key)
+    ]
+    if left.filament != right.filament:
+        changed.append(ObjectField.FILAMENT)
+    if left.supports != right.supports:
+        changed.append(ObjectField.SUPPORTS)
+    if left.colors != right.colors:
+        changed.append(ObjectField.COLORS)
+    if left.modifiers != right.modifiers:
+        changed.append(ObjectField.MODIFIERS)
+    return tuple(changed)
 
 
 def compare(left: SliceStatus, right: SliceStatus) -> SliceComparison:
@@ -79,6 +107,14 @@ def compare(left: SliceStatus, right: SliceStatus) -> SliceComparison:
             key
             for key in dict.fromkeys((*initial, *final))
             if initial.get(key) != final.get(key)
+        ),
+        changed_objects=tuple(
+            ObjectChange(number=index + 1, fields=fields)
+            for index, (a, b) in enumerate(
+                zip(first.objects, second.objects, strict=False)
+            )
+            if left_objects[index][0] == right_objects[index][0]
+            and (fields := _changed_fields(a, b))
         ),
         source_changed={source for source, _ in left_objects}
         != {source for source, _ in right_objects},

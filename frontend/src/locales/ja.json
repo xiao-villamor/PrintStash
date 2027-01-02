@@ -9813,7 +9813,7 @@
   "slicing_browser_output": "G-code が確認したブラウザ設定と一致しません。再スライスしてください。",
   "slicing_browser_spacing": "ブラウザーのエンジンでこのモデルの線間隔を計算できませんでした。積層ピッチを 0.20 mm 以下にしてみてください。",
   "slicing_invalid_source": "STL、3MF、STEP ファイルと寸法を確認してください。上限はファイルあたり 50 MiB です。",
-  "slicing_unsupported_color": "このSTLには、単一素材のスライスでは保持できない色や面の属性が含まれています。続行するには、これらの情報を除いてSTLをエクスポートしてください。",
+  "slicing_unsupported_color": "続行するには属性のない STL を書き出してください。対応する材料の割り当てを保持するには元の 3MF プロジェクトを開いてください。",
   "slicing_invalid_plate": "オブジェクトの位置、造形範囲、間隔を確認してください。",
   "slicing_needs_support": "オーバーハングの向きを変えるか、サポートを有効にしてください。",
   "slicing_spool_changed": "装着中のスプールが変わりました。スプールを選び直してください。",

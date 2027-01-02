@@ -97,6 +97,19 @@ class TestSourceIsBinary:
 
 
 class TestReadBinary:
+    def test_preserves_attributed_facets_for_existing_readers(self, stl, limits):
+        path = stl(_binary_stl([TRIANGLE, SECOND])[:-1] + b"\x80")
+        assert sum(len(block) for block in iter_stl_blocks(path, limits())) == 2
+
+    def test_rejects_attributes_beyond_the_first_block_when_plain_geometry_is_required(
+        self, stl, limits
+    ):
+        path = stl(_binary_stl([TRIANGLE, SECOND])[:-1] + b"\x80")
+        blocks = iter_stl_blocks(path, limits(chunk_triangles=1), require_plain=True)
+        assert len(next(blocks)) == 1
+        with pytest.raises(reader.STLAttributes):
+            next(blocks)
+
     def test_reads_every_triangle(self, stl, limits) -> None:
         path = stl(_binary_stl([TRIANGLE, SECOND]))
         stats = reader.scan_stl(

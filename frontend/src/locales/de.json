@@ -9938,7 +9938,7 @@
   "slicing_browser_output": "Der G-Code passt nicht zur geprüften Browserkonfiguration. Slice die Platte erneut.",
   "slicing_browser_spacing": "Die Browser-Engine konnte den Linienabstand für dieses Modell nicht berechnen. Versuche eine Schichthöhe von höchstens 0,20 mm.",
   "slicing_invalid_source": "Prüfe die STL-, 3MF- oder STEP-Datei und ihre Maße. Pro Datei sind maximal 50 MiB zulässig.",
-  "slicing_unsupported_color": "Diese STL enthält Farben oder Flächendaten, die beim Slicen mit nur einem Material verloren gehen würden. Exportiere eine STL ohne diese Daten, um fortzufahren.",
+  "slicing_unsupported_color": "Exportiere eine STL ohne Attribute, um fortzufahren. Öffne das ursprüngliche 3MF-Projekt, um unterstützte Materialzuordnungen zu erhalten.",
   "slicing_invalid_plate": "Prüfe Objektpositionen, Bauraum und Abstände.",
   "slicing_needs_support": "Richte Überhänge anders aus oder aktiviere Stützen.",
   "slicing_spool_changed": "Die eingelegte Spule hat sich geändert. Wähle die Spule erneut aus.",

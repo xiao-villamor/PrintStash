@@ -90,6 +90,20 @@ describe("printableBed", () => {
     expect(inspectPlate([blocked], special)).toEqual({ kind: "exclusion", index: 0 });
     expect(inspectPlate([item], special)).toBeNull();
   });
+  it("uses the requested first layer when checking a thin part", () => {
+    const thin = printableBed(profile, {
+      ...settings,
+      expert: { initial_layer_print_height: 0.12 },
+    });
+    expect(inspectPlate([{ ...item, height: 0.08 }], thin)).toBeNull();
+  });
+  it("flags an object thinner than half the increased first layer", () => {
+    const thick = printableBed(profile, {
+      ...settings,
+      expert: { initial_layer_print_height: 0.28 },
+    });
+    expect(inspectPlate([{ ...item, height: 0.12 }], thick)).toEqual({ kind: "thin", index: 0 });
+  });
   it("identifies objects under half of the first layer height", () => {
     expect(inspectPlate([{ ...item, height: 0.01 }], limits)).toEqual({ kind: "thin", index: 0 });
   });

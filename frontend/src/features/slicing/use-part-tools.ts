@@ -17,7 +17,7 @@ import {
   type PartIssue,
   type PartTab,
 } from "./part-policy";
-import { slotSupplyValid } from "./slot-supply";
+import { slotSupplyValid } from "./materials";
 
 type VolumeMode = "translate" | "scale";
 

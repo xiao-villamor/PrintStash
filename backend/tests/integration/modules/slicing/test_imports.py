@@ -197,6 +197,7 @@ class TestInspectSource:
         "subtype,expected",
         [
             ("parameter_modifier", "modifier"),
+            ("modifier_part", "modifier"),
             ("negative_part", "negative"),
             ("support_blocker", None),
         ],
@@ -208,7 +209,7 @@ class TestInspectSource:
         layout = (
             '<config><object id="3"><part id="1" subtype="normal_part"/>'
             f'<part id="2" subtype="{subtype}">'
-            '<metadata key="wall_loops" value="7"/></part></object></config>'
+            '<metadata key="wall_loops" value="4"/></part></object></config>'
         )
         source = _project(
             tmp_path,
@@ -229,11 +230,12 @@ class TestInspectSource:
             assert "import_modifiers" in result.manifest.warnings
         else:
             (volume,) = item.modifiers
+            assert "import_modifiers" not in result.manifest.warnings
             assert volume.kind == expected
             assert (volume.x, volume.y, volume.z) == (1, 2, 13)
             assert (volume.width, volume.depth, volume.height) == (2, 4, 6)
             if volume.kind == "modifier":
-                assert volume.overrides == {"wall_loops": 7}
+                assert volume.overrides == {"wall_loops": 4}
 
     @pytest.mark.parametrize("detail", ["custom", "unreferenced", "paint", "bed"])
     def test_reports_ignored_project_metadata(self, tmp_path, detail):

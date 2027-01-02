@@ -256,7 +256,8 @@ describe("SlicingWorkspace", () => {
       const deliveries: FormData[] = [];
       const view = openBrowser({
         "POST /api/v1/slicing/browser/requests": (_, init) => {
-          deliveries.push(init?.body as FormData);
+          if (!(init?.body instanceof FormData)) throw new TypeError("Expected multipart upload");
+          deliveries.push(init.body);
           return json({ ...browserSlice(), stage: "queued", result: null }, 202);
         },
       });
@@ -273,7 +274,7 @@ describe("SlicingWorkspace", () => {
           input: expect.objectContaining({ source_sha256: sliceFile.sha256 }),
         }),
       });
-      expect((deliveries[0].get("file") as File).size).toBe(result.gcode.size);
+      expect(deliveries[0].get("file")).toMatchObject({ size: result.gcode.size });
       expect(view.requestsWithMethod("POST").map((row) => row.url)).toEqual([
         root + "/validate",
         root + "/browser/requests",
@@ -284,22 +285,21 @@ describe("SlicingWorkspace", () => {
   });
   it("retries the same browser result after an uncertain delivery", async () => {
     const client = await import("../wasm/client");
-    const worker = vi
-      .spyOn(client, "sliceInBrowser")
-      .mockResolvedValue({
-        sha256: "9".repeat(64),
-        gcode: new Blob(["G1 X2"]),
-        seconds: 2,
-        grams: 1,
-        filament_cost: null,
-        layers: 2,
-        warnings: [],
-      });
+    const worker = vi.spyOn(client, "sliceInBrowser").mockResolvedValue({
+      sha256: "9".repeat(64),
+      gcode: new Blob(["G1 X2"]),
+      seconds: 2,
+      grams: 1,
+      filament_cost: null,
+      layers: 2,
+      warnings: [],
+    });
     try {
       const payloads: string[] = [];
       const view = openBrowser({
         "POST /api/v1/slicing/browser/requests": (_, init) => {
-          payloads.push(String((init?.body as FormData).get("delivery")));
+          if (!(init?.body instanceof FormData)) throw new TypeError("Expected multipart upload");
+          payloads.push(String(init.body.get("delivery")));
           if (payloads.length === 1) throw new TypeError("disconnected");
           return json({ ...browserSlice(), stage: "queued", result: null }, 202);
         },
@@ -880,6 +880,7 @@ describe("SlicingWorkspace", () => {
         "GET /api/v1/slicing/compare": json({
           left,
           right,
+          changed_objects: [],
           changed_settings: [
             "wall_loops",
             "enable_support",
@@ -1858,5 +1859,195 @@ describe("Simple print settings", () => {
       ...sliceDefaults,
       support_type: "normal(auto)",
     });
+  });
+});
+
+describe("A pinned engine", () => {
+  const providers = "GET /api/v1/slicing/engines";
+  const engineKey = ["slicing", "engines"];
+  async function discover(view: ReturnType<typeof open>, engines: (typeof sliceEngine)[]) {
+    view.route({ [providers]: json({ enabled: true, engines }) });
+    await act(async () => view.client.invalidateQueries({ queryKey: engineKey }));
+  }
+  function editWalls(value: string) {
+    fireEvent.change(input("Wall loops"), { target: { value } });
+  }
+  it("keeps the active engine when a preferred provider reconnects", async () => {
+    const preference = await import("../engine-preference");
+    const preferred = vi.spyOn(preference, "readPreferredEngine").mockReturnValue("browser");
+    try {
+      const view = open();
+      await userEvent.click(await screen.findByRole("button", { name: "Add plate" }));
+      editWalls("5");
+      await discover(view, [sliceEngine, browser]);
+      expect(await screen.findByLabelText("Engine")).toHaveValue("orca");
+      expect(tab("Plate 2")).toHaveAttribute("aria-selected", "true");
+      expect(input("Wall loops")).toHaveValue(5);
+      await userEvent.click(button("Validate"));
+      await screen.findByText("Configuration validated");
+      expect(JSON.parse(view.requestsWithMethod("POST")[0].body).configuration).toMatchObject({
+        engine_id: "orca",
+        plate_number: 2,
+        settings: { wall_loops: 5 },
+        other_plates: [{ number: 1, settings: { wall_loops: 2 } }],
+      });
+      expect(
+        view.requestsWithMethod("GET").some((row) => row.url.endsWith("engine_id=browser")),
+      ).toBe(false);
+    } finally {
+      preferred.mockRestore();
+    }
+  });
+  it("retains plate edits across a temporary provider outage", async () => {
+    const view = open();
+    await userEvent.click(await screen.findByRole("button", { name: "Add plate" }));
+    editWalls("4");
+    await discover(view, [browser]);
+    expect(await screen.findByRole("button", { name: "Use current presets" })).toBeVisible();
+    expect(button("Slice plate")).toBeDisabled();
+    expect(input("Wall loops")).toHaveValue(4);
+    await discover(view, [browser, sliceEngine]);
+    expect(await screen.findByLabelText("Engine")).toHaveValue("orca");
+    expect(input("Wall loops")).toHaveValue(4);
+    expect(button("Slice plate")).toBeEnabled();
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("blocks a changed provider fingerprint without discarding the project", async () => {
+    const original = { ...sliceEngine, provider_sha256: "d".repeat(64) };
+    const view = open({ [providers]: json({ enabled: true, engines: [original] }) });
+    await screen.findByText("Ready to slice");
+    editWalls("3");
+    const changed = { ...original, provider_sha256: "b".repeat(64) };
+    await discover(view, [changed]);
+    expect(await screen.findByRole("button", { name: "Use current presets" })).toBeVisible();
+    expect(button("Slice plate")).toBeDisabled();
+    expect(input("Wall loops")).toHaveValue(3);
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("keeps a manually selected engine after rediscovery", async () => {
+    const view = open({ [providers]: json({ enabled: true, engines: [sliceEngine, browser] }) });
+    await userEvent.selectOptions(await screen.findByLabelText("Engine"), "browser");
+    await screen.findByText(/Keep this tab open/);
+    editWalls("5");
+    await discover(view, [sliceEngine]);
+    await screen.findByRole("button", { name: "Use current presets" });
+    expect(button("Slice plate")).toBeDisabled();
+    await discover(view, [sliceEngine, browser]);
+    expect(await screen.findByLabelText("Engine")).toHaveValue("browser");
+    expect(input("Wall loops")).toHaveValue(5);
+  });
+});
+
+describe("Project provider review", () => {
+  const machine = { ...sliceEngine, capabilities: ["multicolor", "color_paint"] };
+  const colored = { ...sliceProfile, multicolor: true };
+  const nativeCatalog = { ...sliceCatalog, profiles: [colored] };
+  const native = "GET /api/v1/slicing/profiles?engine_id=orca";
+  function painting(routes: RouteTable = {}) {
+    const data = loadedProject();
+    data.manifest.filaments = ["#223344", "#EEEEDD"].map((color, index) => ({
+      slot: index + 1,
+      name: sliceProfile.filament,
+      material: "PLA",
+      color,
+    }));
+    const colors = [{ first: 0, last: 0, filament: 2 }];
+    data.manifest.plates[0].objects[0].colors = colors;
+    data.pieces[0].items[0] = { ...data.pieces[0].items[0], pose: { ...origin, colors } };
+    return open(
+      {
+        "GET /api/v1/slicing/engines": json({ enabled: true, engines: [machine, browser] }),
+        "GET /api/v1/slicing/profiles?engine_id=browser": json({
+          ...sliceCatalog,
+          profiles: [browserProfile],
+        }),
+        [native]: json(nativeCatalog),
+        ...routes,
+      },
+      null,
+      undefined,
+      importedModel,
+      data,
+    );
+  }
+  async function review() {
+    return within(await screen.findByRole("dialog", { name: "Open 3MF project" }));
+  }
+  async function validated(view: ReturnType<typeof open>) {
+    await userEvent.click(button("Validate"));
+    await screen.findByText("Configuration validated");
+    const input: SliceInput = JSON.parse(view.requestsWithMethod("POST")[0].body);
+    return input;
+  }
+  it("switches engines before accepting a painted project", async () => {
+    const preference = await import("../engine-preference");
+    const preferred = vi.spyOn(preference, "readPreferredEngine").mockReturnValue("browser");
+    try {
+      const view = painting();
+      const dialog = await review();
+      const picker = dialog.getByRole("combobox", { name: "Engine" });
+      expect(picker).toHaveValue("browser");
+      expect(dialog.getByRole("alert")).toBeVisible();
+      expect(dialog.queryByRole("button", { name: "Open project" })).toBeNull();
+      expect(view.requestsWithMethod("GET").some((row) => row.url.endsWith("engine_id=orca"))).toBe(
+        false,
+      );
+      await userEvent.selectOptions(picker, "orca");
+      await dialog.findByRole("button", { name: "Open project" });
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+      await userEvent.click(dialog.getByRole("button", { name: "Open project" }));
+      expect(screen.getByLabelText("Engine")).toHaveValue("orca");
+      const input = await validated(view);
+      expect(input.project?.acknowledged).toBe(true);
+      expect(input.configuration).toMatchObject({
+        engine_id: "orca",
+        settings: { wall_loops: 4 },
+        filaments: [{ color: "#223344" }, { color: "#EEEEDD" }],
+        objects: [{ source: 0, colors: [{ first: 0, last: 0, filament: 2 }] }],
+      });
+    } finally {
+      preferred.mockRestore();
+    }
+  });
+  it("distinguishes identical preset names during project review", async () => {
+    const profiles = ["smooth", "textured"].map((id) => ({ ...colored, id }));
+    const view = painting({ [native]: json({ ...nativeCatalog, profiles }) });
+    const dialog = await review();
+    const picker = dialog.getByRole("combobox", { name: "Slicing profile" });
+    const labels = within(picker)
+      .getAllByRole("option")
+      .map((item) => item.textContent);
+    expect(labels[0]).toContain("smooth");
+    expect(labels[1]).toContain("textured");
+    await userEvent.selectOptions(picker, "textured");
+    await userEvent.click(dialog.getByRole("button", { name: "Open project" }));
+    expect((await validated(view)).configuration.profile_id).toBe("textured");
+  });
+  it("keeps the engine picker available after a catalog failure", async () => {
+    const variant = "GET /api/v1/slicing/profiles?engine_id=browser";
+    const view = painting({ [variant]: json({ detail: "slicing_unavailable" }, 503) });
+    const dialog = await review();
+    const picker = dialog.getByRole("combobox", { name: "Engine" });
+    await userEvent.selectOptions(picker, "browser");
+    expect(await dialog.findByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(dialog.queryByRole("button", { name: "Open project" })).toBeNull();
+    expect(picker).toBeEnabled();
+    await userEvent.selectOptions(picker, "orca");
+    expect(await dialog.findByRole("button", { name: "Open project" })).toBeEnabled();
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("does not apply an unavailable engine during review", async () => {
+    const view = painting();
+    const dialog = await review();
+    expect(dialog.getByRole("button", { name: "Open project" })).toBeEnabled();
+    act(() =>
+      view.client.setQueryData(["slicing", "engines"], { enabled: true, engines: [browser] }),
+    );
+    await waitFor(() => expect(dialog.queryByRole("button", { name: "Open project" })).toBeNull());
+    const picker = dialog.getByRole("combobox", { name: "Engine" });
+    expect(picker).toHaveDisplayValue("Unavailable");
+    await userEvent.selectOptions(picker, "browser");
+    expect(await dialog.findByRole("button", { name: "Open geometry only" })).toBeEnabled();
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
   });
 });

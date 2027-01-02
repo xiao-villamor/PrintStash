@@ -10,6 +10,7 @@ import {
   addPlate,
   changePlate,
   createBook,
+  clearPrinterSupplies,
   changeProcess,
   dropPlate,
   snapshot,
@@ -196,5 +197,35 @@ describe("Plate book", () => {
     );
     expect(full.plates).toHaveLength(16);
     expect(addPlate(full, "new")).toBe(full);
+  });
+});
+
+describe("Printer supplies", () => {
+  it("prevents undo from assigning another printer’s feeds", () => {
+    const first = {
+      profile_id: sliceProfile.id,
+      profile_sha256: sliceProfile.sha256,
+      color: "#996633",
+    };
+    const cost = { ...first, color: "#CCEE00", supply: { filament_profile_id: 12 } };
+    const red = { ...first, color: "#FF0033", supply: { feed_id: "tray:1", spool_id: null } };
+    const blue = { ...first, color: "#2233FF", supply: { feed_id: "tray:2", spool_id: 91 } };
+    const withRed = editBook(one, { kind: "palette", filaments: [first, red, cost] });
+    const second = addPlate(withRed, "copy");
+    const withBlue = editBook(second, { kind: "palette", filaments: [first, blue, cost] });
+    const undone = editBook(withBlue, { kind: "undo" });
+    const clean = clearPrinterSupplies(undone);
+    expect(clean.filaments).toEqual([first, { ...first, color: red.color }, cost]);
+    expect(undone.filaments?.[1]).toEqual(red);
+    expect(canStep(clean, "redo")).toBe(true);
+    const redone = editBook(clean, { kind: "redo" });
+    expect(redone.filaments).toEqual([first, { ...first, color: blue.color }, cost]);
+    const back = editBook(redone, { kind: "undo" });
+    const prior = switchPlate(back, 1);
+    expect(canStep(prior, "undo")).toBe(true);
+    const base = editBook(prior, { kind: "undo" });
+    expect(base.filaments).toBeUndefined();
+    expect(editBook(base, { kind: "redo" }).filaments).toEqual(clean.filaments);
+    expect(activePlate(base).history.present.items).toEqual([part]);
   });
 });

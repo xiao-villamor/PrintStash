@@ -19,6 +19,7 @@ import { RevisionSettings } from "./revision-settings";
 import { Controls } from "./controls";
 import { FilamentPalette, PaletteButton } from "./filament-palette";
 import { History } from "./history";
+import { installedEngine } from "./engine-preference";
 import { materialOptions, offline } from "./materials";
 import { Prepare } from "./prepare";
 import { Profiles } from "./profiles";
@@ -35,6 +36,7 @@ import {
   activePlate,
   changePlate,
   changeProcess,
+  clearPrinterSupplies,
   createBook,
   resetResults,
   switchPlate,
@@ -154,12 +156,7 @@ function useEditor(props: Props) {
     ? plateIssue(history, bed, text)
     : text("projectLimit");
   const invalid = invalidSetting(settings, profile, book);
-  const currentEngine = engines.find(
-    (item) =>
-      item.id === engine.id &&
-      item.binary_sha256 === engine.binary_sha256 &&
-      item.provider_sha256 === engine.provider_sha256,
-  );
+  const currentEngine = installedEngine(engines, engine);
   const parts = usePartTools(currentEngine ?? engine, catalog, profile, book, target, spoolId);
   const live =
     !!currentEngine &&
@@ -195,11 +192,13 @@ function useEditor(props: Props) {
     change();
     setBook((value) => changePlate(value, { settings, imported }));
   }
-  function selectTarget(target: SliceTarget) {
+  function selectTarget(next: SliceTarget) {
     change();
-    setBook((value) => resetResults(value));
-    setTarget(target);
-    setSpoolId(materialOptions(catalog, profile, target).feed?.spool_id ?? null);
+    setBook((value) =>
+      resetResults(next.printer_id === target.printer_id ? value : clearPrinterSupplies(value)),
+    );
+    setTarget(next);
+    setSpoolId(materialOptions(catalog, profile, next).feed?.spool_id ?? null);
   }
   function selectProfile(next: SliceProfile) {
     change();
@@ -207,6 +206,7 @@ function useEditor(props: Props) {
     setBook((value) => changeProcess(value, profile.defaults, next.defaults));
     if (staleTarget) return;
     const assignment = materialOptions(catalog, next, target);
+    if (target.printer_id !== assignment.selected.printer_id) setBook(clearPrinterSupplies);
     setTarget(assignment.selected);
     if (!assignment.feed) setSpoolId(null);
   }
@@ -405,19 +405,38 @@ function WorkspaceHeader({
   );
 }
 
-function SettingsInspector({
-  props,
-  editor,
-}: {
+interface InspectorProps {
   props: Props;
   editor: ReturnType<typeof useEditor>;
-}) {
-  const { file, model, text, retry, catalog, engine, engines, onEngine, fresh } = props;
+}
+
+function ProfileNotice({ props, editor }: InspectorProps) {
+  const { engines, text, fresh } = props;
+  const { live, notice, locked, selectTarget } = editor;
+  if (!notice) return null;
+  return (
+    <div className="mb-3 space-y-2">
+      <p role={live ? "alert" : "status"}>{notice}</p>
+      {(live || engines.length > 0) && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={locked}
+          onClick={live ? () => selectTarget(offline) : fresh}
+        >
+          {text(live ? "offline" : "fresh")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function SettingsInspector({ props, editor }: InspectorProps) {
+  const { file, model, text, retry, catalog, engine, engines, onEngine } = props;
   const {
     live,
     locked,
     error,
-    notice,
     selectTarget,
     profile,
     target,
@@ -451,21 +470,7 @@ function SettingsInspector({
       className="model-detail-inspector flex min-h-0 w-[430px] shrink-0 flex-col overflow-hidden rounded-lg border border-outline-variant bg-card"
     >
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
-        {notice && (
-          <div className="mb-3 space-y-2">
-            <p role={live ? "alert" : "status"}>{notice}</p>
-            {(live || engines.length > 0) && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={locked}
-                onClick={live ? () => selectTarget(offline) : fresh}
-              >
-                {text(live ? "offline" : "fresh")}
-              </Button>
-            )}
-          </div>
-        )}
+        <ProfileNotice props={props} editor={editor} />
         <fieldset disabled={locked || !live} className="min-w-0 space-y-5">
           <PartWarning
             text={text}

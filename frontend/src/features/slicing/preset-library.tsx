@@ -143,8 +143,8 @@ export function SavedPresets({
           if (preferences.change({ name: draft, profile, settings })) setDraft("");
         }}
       >
-        <label className="min-w-0 flex-1 space-y-1">
-          <span className="field-label">{text("presetName")}</span>
+        <label className="field-label min-w-0 flex-1 space-y-1">
+          <span>{text("presetName")}</span>
           <Input
             aria-label={text("presetName")}
             maxLength={maxPresetName}

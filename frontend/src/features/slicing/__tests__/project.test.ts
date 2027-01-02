@@ -159,6 +159,10 @@ describe("Project import", () => {
     expect(snapshot(result.book).settings).toEqual(profile.defaults);
   });
 
+  it("ranks verified multicolor above a profile without that capability", () => {
+    const options = [{ ...sliceProfile, id: "single" }, profile];
+    expect(chooseImportProfile(imported().manifest, options)).toBe(profile);
+  });
   it("prefers the matching machine with the requested process", () => {
     const choices = [{ ...profile, process: "Other" }, { ...profile, nozzle_mm: 0.6 }, profile];
     expect(chooseImportProfile(imported().manifest, choices)).toBe(profile);

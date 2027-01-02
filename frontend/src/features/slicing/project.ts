@@ -23,7 +23,7 @@ export function chooseImportProfile(manifest: ImportManifest, profiles: SlicePro
     Number(same(manifest.printer_model, profile.machine_model)) * 32 +
     Number(profile.nozzle_mm === manifest.nozzle_mm) * 16 +
     Number(same(primary?.material ?? null, profile.material)) * 8 +
-    Number(manifest.filaments.length > 1 && profile.multicolor) * 4 +
+    Number(manifest.filaments.length > 1 && profile.multicolor === true) * 4 +
     Number(same(manifest.process, profile.process)) * 2 +
     Number(same(primary?.name ?? null, profile.filament));
   return profiles.reduce((best, candidate) => (rank(candidate) > rank(best) ? candidate : best));

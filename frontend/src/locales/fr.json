@@ -9938,7 +9938,7 @@
   "slicing_browser_output": "Le G-code ne correspond pas à la configuration vérifiée. Relancez le tranchage.",
   "slicing_browser_spacing": "Le moteur du navigateur n’a pas pu calculer l’espacement des lignes pour ce modèle. Essayez une hauteur de couche de 0,20 mm ou moins.",
   "slicing_invalid_source": "Vérifiez le fichier STL, 3MF ou STEP et ses dimensions. Limite de 50 Mio par fichier.",
-  "slicing_unsupported_color": "Ce STL contient des couleurs ou des attributs de faces que le tranchage avec un seul matériau ne peut pas conserver. Exportez un STL sans ces données pour continuer.",
+  "slicing_unsupported_color": "Exportez un STL sans attributs pour continuer. Pour conserver les affectations de matériau prises en charge, ouvrez le projet 3MF d’origine.",
   "slicing_invalid_plate": "Vérifiez les positions, le volume d’impression et les espacements.",
   "slicing_needs_support": "Réorientez les surplombs ou activez les supports.",
   "slicing_spool_changed": "La bobine chargée a changé. Sélectionnez à nouveau la bobine.",

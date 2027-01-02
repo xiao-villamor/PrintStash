@@ -154,10 +154,16 @@ export const WRITES = {
     searchSimilarModels: { asks: "it looks for Models like a file" },
     previewSimilaritySelection: { asks: "it counts what a comparison would cover" },
   },
+  "slicing-settings": {
+    switchEngine: left(
+      "installation switches require an administrator in slicing-settings.spec.ts",
+    ),
+  },
   slicing: {
     stageSliceSource: SLICING,
     validateSlice: { asks: "it checks the plate before submission" },
     startSlice: SLICING,
+    sendBrowserSlice: SLICING,
     cancelSlice: SLICING,
     saveSlice: SLICING,
   },

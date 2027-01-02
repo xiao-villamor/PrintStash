@@ -36,7 +36,7 @@ export function printableBed(profile: SliceProfile, settings: SliceSettings): Pr
     ...profile.bed,
     margin: brim + skirt,
     clearance: Math.max(2, 2 * brim),
-    minHeight: profile.initial_layer_height_mm / 2,
+    minHeight: (settings.expert?.initial_layer_print_height ?? profile.initial_layer_height_mm) / 2,
   };
 }
 const angle = (degrees: number) => MathUtils.degToRad(degrees % 360);

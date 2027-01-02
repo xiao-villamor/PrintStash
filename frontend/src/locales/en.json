@@ -9938,7 +9938,7 @@
   "slicing_browser_output": "This G-code does not match the reviewed browser configuration. Slice the plate again.",
   "slicing_browser_spacing": "The browser engine couldn’t calculate line spacing for this model. Try a layer height of 0.20 mm or less.",
   "slicing_invalid_source": "Check the STL, 3MF or STEP file and its dimensions. Each file must be at most 50 MiB.",
-  "slicing_unsupported_color": "This STL has color or face data that single-material slicing cannot preserve. Export a plain STL to continue.",
+  "slicing_unsupported_color": "Export a plain STL to continue. To keep supported material assignments, open the original 3MF project.",
   "slicing_invalid_plate": "Check object positions, build volume and clearances.",
   "slicing_needs_support": "Reorient overhangs or enable supports.",
   "slicing_spool_changed": "The loaded spool changed. Select the spool again.",

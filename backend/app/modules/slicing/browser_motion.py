@@ -62,6 +62,7 @@ def _require(valid: object) -> None:
 class Usage:
     mm: float
     minutes: int
+    minimum_seconds: float
     height: float
     intermediate_support_layers: int
 
@@ -226,7 +227,6 @@ def _startup(program: _Program, expected: str) -> None:
         elif not program.m1:
             command = flow.normalize(command)
         if command != raw:
-            # Raw input is printable ASCII. It cannot forge a normalized field.
             digest.update(b"\0")
         digest.update((command + "\n").encode())
     _require(digest.hexdigest() == expected and program.minutes >= 0)
@@ -291,8 +291,6 @@ def _arc(a: _XY, b: _XY, args: dict[str, float], ccw: bool) -> tuple[_Box, float
 
 
 def _clear(a: _XY, b: _XY, vertices: list[_XY]) -> bool:
-    # A separating axis proves the whole segment misses even the polygon's
-    # convex hull. Contact or ambiguous geometry remains excluded.
     for p, q in ((a, b), *pairwise([*vertices, vertices[0]])):
         normal = q[1] - p[1], p[0] - q[0]
         u, v = math.sumprod(normal, a), math.sumprod(normal, b)
@@ -311,6 +309,10 @@ class _Motion:
             ((130.0, 2.5), 7.0, 34.2) if program.m1 else ((239.0, 12.0), 0.2, 109.71126)
         )
         self.debt = 0.0
+        self.arc_lead = 0.0
+        self.deposited_z = 0.0
+        self.feed = 0.0
+        self.minimum_seconds = 0.0
         x, y = bed.origin_x + bed.width / 2, bed.origin_y + bed.depth / 2
         self.zones = [
             (z.left + x, z.front + y, z.right + x, z.back + y) for z in bed.exclusions
@@ -349,7 +351,6 @@ class _Motion:
             bed.origin_x <= x <= bed.origin_x + bed.width
             and bed.origin_y <= y <= bed.origin_y + bed.depth
         )
-        # On the M1 only the front recess rises above the plate surface.
         zones = self.zones
         if self.program.m1 and not depositing and low > 0.01:
             zones = self.zones[:1] if low <= 6 else []
@@ -390,22 +391,33 @@ class _Motion:
         _require(all(_ARG.fullmatch(word) for word in words))
         args = {word[0]: float(word[1:]) for word in words}
         max_feed = 36000 if self.program.m1 else 30000
-        _require(1 <= args.get("F", 1) <= max_feed and args.get("P", 1) == 1)
+        self.feed = args.get("F", self.feed)
+        _require(1 <= self.feed <= max_feed and args.get("P", 1) == 1)
         previous_z = self.z
         self.z = args.get("Z", self.z)
-        _require(0 < self.z <= self.bed.height)
+        _require(0 < self.z <= self.bed.height and self.z >= self.deposited_z)
         e = args.get("E", 0.0)
         printing = e > 0 and "X" in args
+        distance = 0.0
         if "X" in args or "I" in args or "Z" in args:
             end = args.get("X", self.pos[0]), args.get("Y", self.pos[1])
-            distance = self._travel(op, args, end, printing, min(previous_z, self.z))
+            horizontal = self._travel(op, args, end, printing, min(previous_z, self.z))
+            distance = math.hypot(horizontal, self.z - previous_z)
             self.pos = end
-            if printing:
-                _require(abs(layer_z - self.z) < 0.00001 and self.debt < 0.00003)
-                _require(e <= min(40, 0.25 * distance + 0.00015))
-                self.mm += e
-                self.debt = 0.0
-                return True
+        self.minimum_seconds += 60 * (distance or abs(e)) / self.feed
+        if printing:
+            _require(abs(layer_z - self.z) < 0.00001 and self.debt < 0.00003)
+            if distance == 0:
+                _require(op == "G1" and not self.program.m1 and e <= 0.00002)
+                self.arc_lead = e
+                return False
+            amount = e + self.arc_lead
+            _require(amount <= min(40, 0.25 * distance))
+            self.mm += amount
+            self.arc_lead = self.debt = 0.0
+            self.deposited_z = self.z
+            return True
+        _require(not self.arc_lead)
         if e:
             _require(e < 0 or self.debt > 0)
             self.debt -= e
@@ -482,6 +494,8 @@ def validate(
     item = None
     printed = False
     while (line := program.read()) != program.park:
+        if motion.arc_lead:
+            _require(line.startswith(("G2 X", "G3 X")))
         if line == program.layer:
             _require(printed and layer < layers)
             z, independent = _layer(program, z)
@@ -503,6 +517,12 @@ def validate(
                     remaining.discard(item)
         else:
             _control(program, line, layer)
-    _require(not remaining and item is None and printed and layer == layers)
+    _require(
+        not remaining
+        and item is None
+        and printed
+        and layer == layers
+        and not motion.arc_lead
+    )
     _shutdown(program, height, end)
-    return Usage(motion.mm, program.minutes, z, extra)
+    return Usage(motion.mm, program.minutes, motion.minimum_seconds, z, extra)

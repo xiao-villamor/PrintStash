@@ -1,5 +1,6 @@
 import type { ExpertSettings, SliceProfile, SliceSettings } from "@/types/slicing";
 import type { Group } from "./settings";
+import type { PresetValue } from "./preset-source";
 
 type Key = keyof ExpertSettings;
 type Numeric = {
@@ -103,18 +104,22 @@ export function expertOptions(profile: SliceProfile) {
   } satisfies Record<Key, Option>;
 }
 
-export function validExpertValue(setting: Option, value: unknown): boolean {
+export function finiteSetting(value: PresetValue): value is number {
+  return Number.isFinite(value);
+}
+
+export function validExpertValue(setting: Option, value: PresetValue): boolean {
   switch (setting.kind) {
     case "filament":
-      return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 4;
+      return finiteSetting(value) && Number.isInteger(value) && value >= 0 && value <= 4;
     case "flag":
-      return typeof value === "boolean";
+      return value === true || value === false;
     case "select":
-      return typeof value === "string" && setting.choices.includes(value);
+      return setting.choices.some((choice) => choice === value);
     case "number":
       return (
         (setting.inherit === true && value === 0) ||
-        (typeof value === "number" &&
+        (finiteSetting(value) &&
           value >= setting.min &&
           value <= setting.max &&
           (setting.step === 1
@@ -139,18 +144,20 @@ export function conflictingFans(values: ExpertSettings) {
   return (values.fan_min_speed ?? 0) > (values.fan_max_speed ?? 100);
 }
 
-export function validateExpert(raw: unknown, profile: SliceProfile): ExpertSettings | null {
+export function validateExpert(
+  raw: PresetValue | ExpertSettings | undefined,
+  profile: SliceProfile,
+): ExpertSettings | null {
   const defaults = profile.expert_defaults;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !defaults) return null;
-  const fields = Object.entries(raw);
+  if (!(raw instanceof Object) || Array.isArray(raw) || !defaults) return null;
+  const fields: [string, PresetValue][] = Object.entries(raw);
   const options = expertOptions(profile);
+  const recognized = (key: string): key is Key => Object.hasOwn(options, key);
   if (
     !fields.length ||
     fields.some(
       ([key, value]) =>
-        !Object.hasOwn(options, key) ||
-        !Object.hasOwn(defaults, key) ||
-        !validExpertValue(options[key as Key], value),
+        !recognized(key) || !Object.hasOwn(defaults, key) || !validExpertValue(options[key], value),
     )
   )
     return null;

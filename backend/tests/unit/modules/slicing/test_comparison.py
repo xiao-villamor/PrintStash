@@ -67,7 +67,92 @@ def _snapshot(
     )
 
 
+def _object_change(base, *, plate=1, **edits):
+    data = base.plan.model_dump(mode="json")
+    config = data["configuration"]
+    data["additional_materials"] = [{"feed": None, "filament": None}]
+    config["settings"]["enable_support"] = True
+    config["filaments"] = [
+        {
+            "profile_id": base.plan.profile.id,
+            "profile_sha256": base.plan.profile.sha256,
+            "color": color,
+        }
+        for color in ("#11AA33", "#FFDD00")
+    ]
+    layout = config if plate == 1 else config["other_plates"][0]
+    layout["objects"][1].update(edits)
+    return base.model_copy(update={"plan": SlicePlan.model_validate(data)})
+
+
 class TestCompare:
+    def test_compares_object_overrides_separately_from_placement(self):
+        left = _object_change(_snapshot(), overrides={"wall_loops": 2})
+        right = _object_change(left, overrides={"wall_loops": 4})
+
+        result = comparison.compare(left, right)
+
+        assert not result.placement_changed
+        assert not result.changed_settings
+        assert not result.profile_changed
+        assert not result.source_changed
+        assert [
+            change.model_dump(mode="json") for change in result.changed_objects
+        ] == [
+            {"number": 2, "fields": ["wall_loops"]},
+        ]
+
+    def test_names_changed_object_features(self):
+        left = _object_change(_snapshot())
+        right = _object_change(
+            left,
+            filament=2,
+            colors=[{"first": 0, "last": 2, "filament": 1}],
+            supports=[{"first": 4, "last": 6, "mode": "block"}],
+            modifiers=[
+                {
+                    "kind": "negative",
+                    "x": 1,
+                    "y": 2,
+                    "z": 3,
+                    "width": 4,
+                    "depth": 5,
+                    "height": 6,
+                }
+            ],
+        )
+
+        result = comparison.compare(left, right)
+
+        assert not result.placement_changed
+        assert len(result.changed_objects) == 1
+        assert set(result.changed_objects[0].fields) == {
+            "filament",
+            "colors",
+            "supports",
+            "modifiers",
+        }
+
+    def test_ignores_object_edits_on_other_plates(self):
+        left = _object_change(_snapshot())
+        right = _object_change(left, plate=2, overrides={"top_shell_layers": 5})
+
+        result = comparison.compare(left, right)
+
+        assert not result.changed_objects
+        assert not result.placement_changed
+
+    def test_keeps_pose_changes_separate_from_paint(self):
+        left = _object_change(_snapshot())
+        right = _object_change(
+            left, y=8, supports=[{"first": 1, "last": 2, "mode": "enforce"}]
+        )
+
+        result = comparison.compare(left, right)
+
+        assert result.placement_changed
+        assert result.changed_objects[0].fields == ("supports",)
+
     def test_ignores_a_passive_mesh_change(self):
         left = _snapshot()
         right = _snapshot(digests="abd", walls=8)

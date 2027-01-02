@@ -399,7 +399,7 @@
   "reviewStep": "STEP モデルを開く",
   "projectFailed": "プロジェクトを開けませんでした",
   "openGeometry": "形状のみを開く",
-  "reviewIncompatible": "このプリセットでは一部の割り当てを保持できません。対応するプリセットを選択するか、形状と位置のみを開いてください。",
+  "reviewIncompatible": "この構成では一部の割り当てを保持できません。対応するエンジンまたはプロファイルを選んでください。「形状のみ」では形状と位置だけが保持されます。",
   "import_settings": "一部の設定には選択したプリセットが使われます。スライス前に確認してください。",
   "import_metadata": "追加のメタデータは元のファイルに残ります。",
   "import_materials": "フィラメントの割り当てを確認してください。インストール済みのプロファイルは元の材料と異なる場合があります。",
@@ -425,5 +425,8 @@
   "supportSlotInvalid": "サポートを有効にして使えるフィラメントを選ぶか、自動に戻してください。",
   "multimaterial": "マルチマテリアル",
   "manageFilaments": "フィラメントを管理",
-  "manageSlots": "フィラメントを管理 · {count}"
+  "manageSlots": "フィラメントを管理 · {count}",
+  "plateDefault": "{value} · プレートの既定値",
+  "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
+  "attributedStl": "この STL には色や面の属性が含まれています"
 }

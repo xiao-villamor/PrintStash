@@ -399,7 +399,7 @@
   "reviewStep": "Ouvrir le modèle STEP",
   "projectFailed": "Impossible d’ouvrir le projet",
   "openGeometry": "Ouvrir la géométrie seule",
-  "reviewIncompatible": "Ce préréglage ne prend pas en charge toutes les affectations. Changez de profil ou gardez seulement les formes et leurs positions.",
+  "reviewIncompatible": "Cette configuration perd certaines affectations. Choisissez un moteur ou un profil compatible. « Géométrie seule » conserve les formes et leurs positions.",
   "import_settings": "Certains réglages proviennent du profil sélectionné. Vérifiez-les avant le tranchage.",
   "import_metadata": "Les métadonnées supplémentaires restent dans le fichier source.",
   "import_materials": "Vérifiez les filaments. Les profils installés peuvent différer des matériaux d’origine.",
@@ -425,5 +425,8 @@
   "supportSlotInvalid": "Activez les supports et choisissez un filament disponible ou Automatique.",
   "multimaterial": "Multimatériau",
   "manageFilaments": "Gérer les filaments",
-  "manageSlots": "Gérer les filaments · {count}"
+  "manageSlots": "Gérer les filaments · {count}",
+  "plateDefault": "{value} · Valeur du plateau",
+  "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
+  "attributedStl": "Ce STL contient des couleurs ou des attributs de faces"
 }

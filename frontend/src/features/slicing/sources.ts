@@ -23,11 +23,29 @@ function invalidSource() {
   return new ApiError(422, "slicing_invalid_source", "");
 }
 
-export async function inspectSource(blob: Blob, limit: number) {
+async function requirePlainFaces(blob: Blob, header: ArrayBuffer, signal?: AbortSignal) {
+  function unsupported() {
+    return new ApiError(422, "slicing_unsupported_color", "");
+  }
+
+  const metadata = new TextDecoder().decode(header.slice(0, 80)).toUpperCase();
+  if (metadata.includes("COLOR=") || metadata.includes("MATERIAL=")) throw unsupported();
+  const chunkSize = 65536 * 50;
+  for (let start = 84; start < blob.size; start += chunkSize) {
+    signal?.throwIfAborted();
+    const faces = new DataView(await blob.slice(start, start + chunkSize).arrayBuffer());
+    for (let offset = 48; offset < faces.byteLength; offset += 50) {
+      if (faces.getUint16(offset, true) !== 0) throw unsupported();
+    }
+  }
+}
+
+export async function inspectSource(blob: Blob, limit: number, signal?: AbortSignal) {
   if (blob.size < 84 || blob.size > limit) throw invalidSource();
   const header = await blob.slice(0, 84).arrayBuffer();
   const count = new DataView(header).getUint32(80, true);
-  if (count > 0 && count <= maxTriangles && 84 + 50 * count === blob.size) return;
+  if (count > 0 && count <= maxTriangles && 84 + 50 * count === blob.size)
+    return requirePlainFaces(blob, header, signal);
   const prefix = new TextDecoder().decode(header.slice(0, 9));
   if (!prefix.trimStart().startsWith("solid") || new Uint8Array(header).includes(0))
     throw invalidSource();
@@ -39,7 +57,7 @@ async function parseSource(
   file: File | null,
   signal: AbortSignal,
 ): Promise<MeshSource> {
-  await inspectSource(blob, localLimit);
+  await inspectSource(blob, localLimit, signal);
   signal.throwIfAborted();
   const url = URL.createObjectURL(blob);
   try {

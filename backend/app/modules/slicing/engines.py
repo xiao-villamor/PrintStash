@@ -23,7 +23,6 @@ def discover() -> SlicingEngines:
             "slicing_failed",
         }:
             raise
-        # A broken local provider cannot make another installed runtime disappear.
         local = SlicingEngines(
             engines=(),
             enabled=True,

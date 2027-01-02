@@ -203,6 +203,30 @@ describe("Slice all", () => {
       first.resolve(json(null));
     }
   });
+  it("keeps the running sequence when engine discovery order changes", async () => {
+    const first = Promise.withResolvers<Response>();
+    const { view, draft, sent, validations } = workspace({
+      routes: { [firstStatus]: () => first.promise },
+    });
+    try {
+      await start();
+      await screen.findByText("Queued for slicing");
+      act(() =>
+        view.client.setQueryData(["slicing", "engines"], {
+          enabled: true,
+          engines: [browser, sliceEngine],
+        }),
+      );
+      expect(await screen.findByLabelText("Engine")).toHaveValue("orca");
+      expect(button("Cancel all")).toBeEnabled();
+      first.resolve(json(draft(1)));
+      await preview(3);
+      expect(validations()).toEqual([1, 3]);
+      expect(sent.map((v) => v.input.configuration.engine_id)).toEqual(["orca", "orca"]);
+    } finally {
+      first.resolve(json(null));
+    }
+  });
   it("opens each completed draft from the plate tabs", async () => {
     const { view, draft } = workspace();
     await start();

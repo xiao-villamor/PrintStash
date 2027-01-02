@@ -79,6 +79,38 @@ export function changePlate(
   return { ...book, plates };
 }
 
+export function clearPrinterSupplies(book: PlateBook): PlateBook {
+  const cleaned = new Map<FilamentSlot[], FilamentSlot[]>();
+  function palette(slots: FilamentSlot[] | undefined) {
+    if (!slots) return;
+    const known = cleaned.get(slots);
+    if (known) return known;
+    if (!slots.some((slot) => slot.supply && "feed_id" in slot.supply)) return slots;
+    const next = slots.map((slot) => {
+      const { supply, ...base } = slot;
+      return supply && "feed_id" in supply ? base : slot;
+    });
+    cleaned.set(slots, next);
+    return next;
+  }
+  function checkpoint(state: PlateHistory["past"][number]) {
+    if (!state.palette) return state;
+    const before = palette(state.palette.before);
+    const after = palette(state.palette.after);
+    return before === state.palette.before && after === state.palette.after
+      ? state
+      : { ...state, palette: { before, after } };
+  }
+  const filaments = palette(book.filaments);
+  const plates = book.plates.map((plate) => {
+    const { history } = plate;
+    const past = history.past.map(checkpoint);
+    const future = history.future.map(checkpoint);
+    return { ...plate, history: { ...history, past, future } };
+  });
+  return cleaned.size ? { ...book, filaments, plates } : book;
+}
+
 export function resetResults(book: PlateBook): PlateBook {
   return { ...book, plates: book.plates.map((item) => ({ ...item, request: null })) };
 }

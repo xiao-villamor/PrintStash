@@ -13,8 +13,6 @@ import type { ToolpathData } from "@/lib/gcode";
 
 const FALLBACK_WIDTH_MM = 0.4;
 
-// Rebind the first visible segment for deep single-layer views. The attributes
-// keep sharing the original GPU buffers, including when a filter is toggled.
 function layerWindow(geometry: LineSegmentsGeometry) {
   const sources = Object.entries(geometry.attributes).filter(
     (entry): entry is [string, InterleavedBufferAttribute] =>
@@ -77,14 +75,14 @@ const VERTEX_CULL = /* glsl */ `
   }
 `;
 
-const FILAMENT_PARS = /* glsl */ `
+const FILAMENT_PARS = `
 attribute float instanceFilament;
 uniform int hiddenFilaments;
 uniform bool useFilaments;
 uniform vec3 filamentColors[4];
 `;
 
-const FILAMENT_COLOR = /* glsl */ `
+const FILAMENT_COLOR = `
   if (useFilaments) {
     int slot = clamp(int(instanceFilament + 0.5), 0, 3);
     if (((hiddenFilaments >> slot) & 1) != 0) {

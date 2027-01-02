@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 from itertools import pairwise
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -17,7 +17,6 @@ from pydantic import (
     model_validator,
     with_config,
 )
-from typing_extensions import TypedDict
 
 from app.db.models.types import SliceStage
 from app.schemas import slicing_expert
@@ -697,10 +696,30 @@ class SliceStatus(SliceSummary):
     job_id: str | None
 
 
+class ObjectField(StrEnum):
+    WALLS = "wall_loops"
+    TOP = "top_shell_layers"
+    BOTTOM = "bottom_shell_layers"
+    INFILL = "sparse_infill_density"
+    PATTERN = "sparse_infill_pattern"
+    OUTER_SPEED = "outer_wall_speed"
+    INNER_SPEED = "inner_wall_speed"
+    FILAMENT = "filament"
+    SUPPORTS = "supports"
+    COLORS = "colors"
+    MODIFIERS = "modifiers"
+
+
+class ObjectChange(SliceValue):
+    number: StrictInt = Field(ge=1, le=MAX_OBJECTS)
+    fields: tuple[ObjectField, ...] = Field(min_length=1)
+
+
 class SliceComparison(SliceValue):
     left: SliceStatus
     right: SliceStatus
     changed_settings: tuple[str, ...]
+    changed_objects: tuple[ObjectChange, ...]
     source_changed: bool
     profile_changed: bool
     placement_changed: bool

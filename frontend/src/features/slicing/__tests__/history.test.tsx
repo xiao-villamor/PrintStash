@@ -26,6 +26,7 @@ function comparison(left: SliceStatus, right: SliceStatus, values: Partial<Slice
     left,
     right,
     changed_settings: [],
+    changed_objects: [],
     source_changed:
       left.model_id !== right.model_id || left.source_file_id !== right.source_file_id,
     profile_changed: false,

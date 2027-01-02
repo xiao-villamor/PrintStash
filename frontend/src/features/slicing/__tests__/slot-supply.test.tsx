@@ -6,7 +6,8 @@ import { formatMessage } from "@/lib/locale";
 import { sliceCatalog, sliceProfile } from "@/test-support/slicing";
 import type { FilamentSlot } from "@/types/slicing";
 import english from "../messages/en.json";
-import { SlotSupply, slotSupplyValid } from "../slot-supply";
+import { SlotSupply } from "../slot-supply";
+import { slotSupplyValid } from "../materials";
 
 const secondary: FilamentSlot = {
   profile_id: sliceProfile.id,

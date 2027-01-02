@@ -399,7 +399,7 @@
   "reviewStep": "打开 STEP 模型",
   "projectFailed": "无法打开项目",
   "openGeometry": "仅打开几何体",
-  "reviewIncompatible": "此预设无法保留所有分配。请选择兼容的预设，或仅保留形状和位置。",
+  "reviewIncompatible": "当前配置无法保留所有分配。请选择兼容的引擎或配置文件。“仅几何体”只保留形状和位置。",
   "import_settings": "部分设置将使用选中的预设，请在切片前检查。",
   "import_metadata": "额外的项目元数据保留在源文件中。",
   "import_materials": "请检查耗材映射，已安装的预设可能与原材料不同。",
@@ -425,5 +425,8 @@
   "supportSlotInvalid": "启用支撑并选择可用的耗材，或改为自动。",
   "multimaterial": "多材料",
   "manageFilaments": "管理耗材",
-  "manageSlots": "管理耗材 · {count}"
+  "manageSlots": "管理耗材 · {count}",
+  "plateDefault": "{value} · 打印板默认值",
+  "objectCoordinates": "X {x} · Y {y} · Z {z} 毫米",
+  "attributedStl": "此 STL 包含颜色或面属性"
 }

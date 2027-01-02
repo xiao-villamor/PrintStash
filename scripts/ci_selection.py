@@ -149,6 +149,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
         REPOSITORY
         | {"backend:unit", "backend:contract", "backend:e2e-b", "frontend-tests"},
     ),
+    ("integrations/orca-companion/*", REPOSITORY | {"backend:contract"}),
     ("integrations/orca-engine/*", REPOSITORY | {"backend:contract"}),
     ("scripts/install-rustic.sh", BACKEND | {"browser-smoke"}),
     (".agents/*", REPOSITORY),
@@ -157,6 +158,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     (".github/*", REPOSITORY),
     ("catalogues/*", REPOSITORY),
     ("deploy/*", REPOSITORY),
+    ("docs/slicers.md", REPOSITORY | {"frontend-tests"}),
     ("docs/*", REPOSITORY),
     ("scripts/*", REPOSITORY),
     ("templates/*", REPOSITORY),

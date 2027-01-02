@@ -70,7 +70,7 @@ beforeEach(() => {
 describe("GcodeViewer", () => {
   it("keeps slicing previews within the single-pixel renderer budget", async () => {
     fetchMock.mockResolvedValue(textResponse(THREE_LAYERS));
-    const canvas = vi.fn(TestCanvas);
+    const canvas = vi.fn<typeof TestCanvas>(TestCanvas);
     render(
       <GcodeViewer
         url="/toolpath"

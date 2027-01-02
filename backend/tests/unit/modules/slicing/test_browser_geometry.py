@@ -31,6 +31,22 @@ def mesh(tmp_path):
 
 
 class TestBrowserGeometry:
+    @pytest.mark.parametrize(
+        ("offset", "value"),
+        [(1, b"Color="), (71, b"material="), (-2, b"\x01"), (-1, b"\x80")],
+    )
+    def test_rejects_binary_stl_material_attributes(self, mesh, offset, value):
+        data = bytearray(mesh.read_bytes())
+        start = offset % len(data)
+        data[start : start + len(value)] = value
+        mesh.write_bytes(data)
+        with pytest.raises(OperationError, match="slicing_unsupported_color"):
+            check_plate(_placed({}), [mesh])
+
+    def test_preserves_plain_solid_prefixed_binary_stl(self, mesh):
+        mesh.write_bytes(b"solid cyan" + mesh.read_bytes()[10:])
+        assert check_plate(_placed({}), [mesh]) == pytest.approx(10)
+
     def test_reports_tallest_transformed_solid(self, mesh):
         plan = _placed(
             {"x": -60, "ry": 90, "scale": 150, "rz": 45},

@@ -1,4 +1,4 @@
-import type { SliceCatalog, SliceProfile, SliceTarget } from "@/types/slicing";
+import type { FilamentSlot, SliceCatalog, SliceProfile, SliceTarget } from "@/types/slicing";
 
 export const offline: SliceTarget = { printer_id: null, feed_id: null, filament_profile_id: null };
 
@@ -30,6 +30,34 @@ export function materialOptions(
     staleFeed ||
     target.filament_profile_id !== selected.filament_profile_id;
   return { printer, feeds, feed, materials, selected, stale, staleFeed };
+}
+
+export function resolveSlot(slot: FilamentSlot, catalog: SliceCatalog, printerId: number | null) {
+  const profile = catalog.profiles.find(
+    (item) => item.id === slot.profile_id && item.sha256 === slot.profile_sha256,
+  );
+  if (!profile) return null;
+  const { supply } = slot;
+  const loaded = supply && "feed_id" in supply ? supply : null;
+  const price = supply && "filament_profile_id" in supply ? supply : null;
+  return materialOptions(
+    catalog,
+    profile,
+    {
+      printer_id: printerId,
+      feed_id: loaded?.feed_id ?? null,
+      filament_profile_id: price?.filament_profile_id ?? null,
+    },
+    loaded?.spool_id,
+  );
+}
+
+export function slotSupplyValid(
+  slot: FilamentSlot,
+  catalog: SliceCatalog,
+  printerId: number | null,
+) {
+  return resolveSlot(slot, catalog, printerId)?.stale === false;
 }
 
 interface PrinterChoice {

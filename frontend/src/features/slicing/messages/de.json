@@ -399,7 +399,7 @@
   "reviewStep": "STEP-Modell öffnen",
   "projectFailed": "Projekt konnte nicht geöffnet werden",
   "openGeometry": "Nur Geometrie öffnen",
-  "reviewIncompatible": "Dieses Profil unterstützt nicht alle Zuordnungen. Wähle ein passendes Profil oder öffne nur Formen und Positionen.",
+  "reviewIncompatible": "Bei dieser Konfiguration gehen Zuordnungen verloren. Wähle eine passende Engine oder ein passendes Profil. „Nur Geometrie“ behält Formen und Positionen bei.",
   "import_settings": "Einige Einstellungen stammen aus dem ausgewählten Profil. Prüfe sie vor dem Slicen.",
   "import_metadata": "Zusätzliche Metadaten verbleiben in der Quelldatei.",
   "import_materials": "Prüfe die Filamente. Installierte Profile können von den ursprünglichen Materialien abweichen.",
@@ -425,5 +425,8 @@
   "supportSlotInvalid": "Aktiviere die Stützen und wähle ein verfügbares Filament oder „Automatisch“.",
   "multimaterial": "Multimaterial",
   "manageFilaments": "Filamente verwalten",
-  "manageSlots": "Filamente verwalten · {count}"
+  "manageSlots": "Filamente verwalten · {count}",
+  "plateDefault": "{value} · Plattenvorgabe",
+  "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
+  "attributedStl": "Diese STL enthält Farben oder Flächenattribute"
 }

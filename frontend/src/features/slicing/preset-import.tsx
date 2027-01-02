@@ -97,8 +97,8 @@ function Review({
         if (result?.preset) apply(result.preset.capture);
       }}
     >
-      <label className="block space-y-1">
-        <span className="field-label">{text("presetName")}</span>
+      <label className="field-label block space-y-1">
+        <span>{text("presetName")}</span>
         <Input
           aria-label={text("presetName")}
           maxLength={maxPresetName}

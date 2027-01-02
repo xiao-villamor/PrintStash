@@ -11,6 +11,7 @@ import pytest
 from sqlmodel import select
 
 from app.core.config import _overlay, settings
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
     CollectionRole,
@@ -23,6 +24,7 @@ from app.db.models import (
     SliceRequest,
     StagingLease,
 )
+from app.modules.ingestion import staging_cleanup
 from app.modules.slicing import projects
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.runtime import preparation_runtime
@@ -1218,6 +1220,33 @@ class TestBrowserEngine:
         )
 
     @pytest.mark.parametrize("plate", [(25.5, 0.5, 0.2)], indirect=True)
+    def test_renews_a_delayed_browser_preview(
+        self, client, auth_headers, client_program, db_session, work_engine
+    ):
+        submission, program = client_program
+        result = self._upload(client, auth_headers, submission, gcode=program)
+        assert result.status_code == 202, result.text
+        url = f"{_REQUESTS}/{result.json()['id']}"
+        lease = db_session.exec(select(StagingLease)).one()
+        lease.expires_at = utcnow() - timedelta(hours=1)
+        db_session.commit()
+        assert staging_cleanup.prune_expired(db_session) == (0, 0)
+        db_session.commit()
+        earliest = utcnow() + timedelta(hours=settings.staging_import_lease_hours)
+
+        work_engine.drain()
+
+        draft = client.get(url, headers=auth_headers).json()
+        assert draft["stage"] == "completed", draft
+        db_session.refresh(lease)
+        request = db_session.get_one(SliceRequest, draft["id"])
+        assert ensure_utc(lease.expires_at) >= earliest
+        assert request.expires_at == lease.expires_at
+        assert staging_cleanup.prune_expired(db_session) == (0, 0)
+        db_session.commit()
+        assert client.get(f"{url}/gcode", headers=auth_headers).content == program
+
+    @pytest.mark.parametrize("plate", [(25.5, 0.5, 0.2)], indirect=True)
     def test_preserves_the_verified_browser_draft_as_a_trial_revision(
         self, client, auth_headers, client_program, plate, db_session, work_engine
     ):
@@ -1261,6 +1290,49 @@ class TestBrowserEngine:
         assert draft["result"] is None
         assert draft["revision_file_id"] is None
         assert client.get(f"{url}/gcode", headers=auth_headers).status_code == 409
+
+    @pytest.mark.parametrize("stage", ["cancelled", "failed"])
+    def test_reclaims_terminal_browser_uploads(
+        self, client, auth_headers, client_program, db_session, work_engine, stage
+    ):
+        submission, program = client_program
+        result = self._upload(client, auth_headers, submission, gcode=program)
+        assert result.status_code == 202, result.text
+        url = f"{_REQUESTS}/{result.json()['id']}"
+        path = Path(db_session.exec(select(StagingLease)).one().path)
+        db_session.commit()
+        if stage == "cancelled":
+            assert client.post(f"{url}/cancel", headers=auth_headers).status_code == 200
+        work_engine.drain()
+
+        assert client.get(url, headers=auth_headers).json()["stage"] == stage
+        staging_cleanup.prune_expired(db_session)
+        db_session.commit()
+
+        assert not path.exists()
+        assert db_session.exec(select(StagingLease)).first() is None
+        assert client.get(url, headers=auth_headers).json()["stage"] == stage
+
+    def test_protects_a_substituted_browser_upload(
+        self, client, auth_headers, client_program, db_session, work_engine, tmp_path
+    ):
+        submission, program = client_program
+        result = self._upload(client, auth_headers, submission, gcode=program)
+        assert result.status_code == 202, result.text
+        path = Path(db_session.exec(select(StagingLease)).one().path)
+        db_session.commit()
+        replacement = tmp_path / "replacement.gcode"
+        replacement.write_bytes(b"other upload")
+        replacement.replace(path)
+
+        work_engine.drain()
+
+        url = f"{_REQUESTS}/{result.json()['id']}"
+        assert client.get(url, headers=auth_headers).json()["stage"] == "failed"
+        assert staging_cleanup.prune_expired(db_session) == (0, 0)
+        lease = db_session.exec(select(StagingLease)).one()
+        assert ensure_utc(lease.expires_at) <= utcnow()
+        assert path.read_bytes() == b"other upload"
 
     def test_keeps_browser_discovery_when_the_server_installation_fails(
         self, client, auth_headers, browser_plate, tmp_path, monkeypatch

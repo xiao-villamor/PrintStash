@@ -30,6 +30,7 @@ from app.schemas.slicing import MAX_PLATE_TRIANGLES, PlateObject
 
 _KINDS = {
     "negative_part": "negative",
+    "modifier_part": "modifier",
     "parameter_modifier": "modifier",
     "support_blocker": "support_blocker",
     "support_enforcer": "support_enforcer",

@@ -399,7 +399,7 @@
   "reviewStep": "Open STEP model",
   "projectFailed": "Couldn’t open the project",
   "openGeometry": "Open geometry only",
-  "reviewIncompatible": "This preset can’t keep every assignment. Choose a compatible preset or open just the shapes and positions.",
+  "reviewIncompatible": "This setup can’t keep every assignment. Choose a compatible engine or profile. Geometry only keeps the shapes and positions.",
   "import_settings": "Some settings use the selected preset. Check the values before slicing.",
   "import_metadata": "Extra project metadata stays in the source file.",
   "import_materials": "Check the filament mapping. The installed profiles may differ from the original materials.",
@@ -425,5 +425,8 @@
   "supportSlotInvalid": "Enable support and choose an available filament, or select Automatic.",
   "multimaterial": "Multimaterial",
   "manageFilaments": "Manage filaments",
-  "manageSlots": "Manage filaments · {count}"
+  "manageSlots": "Manage filaments · {count}",
+  "plateDefault": "{value} · Plate default",
+  "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
+  "attributedStl": "This STL contains color or face data"
 }
