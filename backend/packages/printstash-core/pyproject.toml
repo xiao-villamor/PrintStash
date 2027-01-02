@@ -33,7 +33,7 @@ testkit-camera = [
 mesh = [
     "scipy>=1.18.1,<2",
     "numpy>=2.5.5,<3",
-    "pillow>=13.0.0,<14",
+    "pillow>=13.0.0,<13.1",
 ]
 bambu = [
     "paho-mqtt>=2.1,<3",
