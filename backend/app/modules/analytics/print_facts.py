@@ -170,9 +170,8 @@ def projected_failure_category():
 def confirmed_terminal_print() -> ColumnElement[bool]:
     """A read-only monitor losing a live job does not establish a failed print.
 
-    Neither does a printer that says a print is over and not how. Someone saying
-    how that print came out does. Nor does a file that was only
-    sent, or could not be, establish a print.
+    Nor does a printer that says the print is over and not how. Someone saying
+    how it came out does. A file that was only sent, or could not be, is no print.
     """
     recorded_provider = (
         select(col(ProductionAttempt.provider))
