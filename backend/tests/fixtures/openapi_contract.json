@@ -16863,6 +16863,42 @@
             ],
             "title": "Cost Per Kg"
           },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "density_g_cm3": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 0.01,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Density G Cm3"
+          },
+          "diameter_mm": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter Mm"
+          },
           "material_brand": {
             "anyOf": [
               {
@@ -16930,6 +16966,16 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "density_g_cm3": {
             "anyOf": [
@@ -17056,6 +17102,42 @@
               }
             ],
             "title": "Cost Per Kg"
+          },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "density_g_cm3": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 0.01,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Density G Cm3"
+          },
+          "diameter_mm": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter Mm"
           },
           "material_brand": {
             "anyOf": [

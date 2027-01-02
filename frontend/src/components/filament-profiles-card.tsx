@@ -1,5 +1,7 @@
 "use client";
 
+import { FilamentProperties } from "@/features/inventory";
+
 import { loadedSlotName } from "@/features/printers/slot-banks";
 import { PrintInsights } from "@/components/print-insights";
 import { uiText } from "@/lib/locale";
@@ -1617,6 +1619,12 @@ export function FilamentProfilesCard() {
                               title={uiText("Printers with matching filament")}
                               printers={loadedOn}
                               empty={uiText("No matching filament is loaded.")}
+                            />
+                          )}
+                          {user?.is_superuser && !linked && (
+                            <FilamentProperties
+                              profile={profile}
+                              disabled={locked || !!review || filamentDirty(profile, edit)}
                             />
                           )}
                           <ProfileSettingsDetails kind="filament" profile={profile} />

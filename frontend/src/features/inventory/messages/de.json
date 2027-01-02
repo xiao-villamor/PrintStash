@@ -136,5 +136,7 @@
   "tagTaken": "Trenne diesen Tag zuerst von der anderen Spule.",
   "tagUnknown": "Unbekannter Tag. Bearbeite eine Spule, um ihn zuzuordnen.",
   "tagLabel": "Dieser Tag enthält bereits eine PrintStash-Adresse.",
-  "reuseField": "Feld wiederverwenden"
+  "reuseField": "Feld wiederverwenden",
+  "filamentProperties": "Filamenteigenschaften",
+  "sharedProfileFields": "Alle im Arbeitsbereich können diese Felder sehen. Änderungen gelten nur für neue Spulen."
 }

@@ -30,7 +30,9 @@ leaves the connection and printer assignments unchanged. After importing,
 operators can [pair existing NFC tags](../integrations/esp32-nfc/README.md#reuse-an-existing-tag)
 with local rolls without rewriting the tags.
 
-Rolls and manufacturers can reuse the names and types of saved custom fields.
+Rolls, manufacturers and local filament profiles can reuse saved field names
+and types. Profiles also supply diameter and density for new rolls. Editing a
+profile leaves existing rolls unchanged.
 Each record keeps its own value. Removing the last use of a field removes it
 from the suggestions.
 
@@ -38,8 +40,7 @@ The remaining goal is to support the workflows people rely on in Spoolman.
 
 - Automatically reconcile multiple feeds when a printer identifies each
   roll’s usage. Keep combined totals available for operator review.
-- Extend reusable fields to filament profiles and standalone definitions.
-  Keep each roll’s measurements independent of future changes to defaults.
+- Let operators define reusable fields before adding their first record.
 - Transfer printer and queue assignments and verify imported tag mappings when
   an existing installation switches inventory owners.
 - Support printer clients that use the Spoolman API. Verify the workflows

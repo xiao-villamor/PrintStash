@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 import app.modules.printing.costing as models_costing
 from app.api.edit_preconditions import edit_precondition
@@ -50,7 +50,7 @@ def list_filament_profiles(
     session: Session = Depends(get_session),
 ) -> List[FilamentProfileRead]:
     profiles = session.exec(
-        select(FilamentProfile).order_by(FilamentProfile.name.asc())  # type: ignore[attr-defined]
+        select(FilamentProfile).order_by(col(FilamentProfile.name).asc())
     ).all()
     usage = models_costing.filament_profile_usage(session)
     return [_read(profile, usage.get(profile.id or 0, 0)) for profile in profiles]
@@ -79,6 +79,11 @@ def create_filament_profile(
         material_type=_clean(payload.material_type),
         material_brand=_clean(payload.material_brand),
         cost_per_kg=payload.cost_per_kg,
+        diameter_mm=payload.diameter_mm,
+        density_g_cm3=payload.density_g_cm3,
+        custom_fields=payload.custom_fields.model_dump(mode="json")
+        if payload.custom_fields
+        else None,
         notes=_clean(payload.notes),
     )
     session.add(profile)
@@ -129,6 +134,16 @@ def update_filament_profile(
         profile.material_brand = _clean(payload.material_brand)
     if "cost_per_kg" in fields_set:
         profile.cost_per_kg = payload.cost_per_kg
+    if "diameter_mm" in fields_set:
+        profile.diameter_mm = payload.diameter_mm
+    if "density_g_cm3" in fields_set:
+        profile.density_g_cm3 = payload.density_g_cm3
+    if "custom_fields" in fields_set:
+        profile.custom_fields = (
+            payload.custom_fields.model_dump(mode="json")
+            if payload.custom_fields
+            else None
+        )
     if "notes" in fields_set:
         profile.notes = _clean(payload.notes)
 

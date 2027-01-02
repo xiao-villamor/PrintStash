@@ -88,19 +88,30 @@ test.describe("Local inventory", () => {
     const installation = await site.install("materials", SOURCE_ADMIN);
     const page = await site.signIn(installation, SOURCE_ADMIN);
     await collapseNavigationSidebar(page);
+    const preset = await page.request.post("/api/v1/filament-profiles", {
+      data: { name: "Ocean PLA", material_type: "PLA", cost_per_kg: 20 },
+    });
+    expect(preset.ok(), await preset.text()).toBeTruthy();
+    const dialog = page.getByRole("dialog");
+    const roll = page.getByRole("row", { name: /Ocean PLA/ });
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    await test.step("Set shared filament properties", async () => {
+      await page.goto("/profiles?tab=filaments");
+      await page.getByRole("button", { name: "Filament properties" }).click();
+      await dialog.getByLabel("Diameter (mm)").fill("2");
+      await dialog.getByLabel("Density (g/cm³)").fill("1.25");
+      await dialog.getByRole("button", { name: "Add custom field" }).click();
+      await dialog.getByLabel("Field name").fill("Finish");
+      await dialog.getByLabel("Value").fill("Matte");
+      await save.click();
+      await expect(dialog).toHaveCount(0);
+    });
     const externalReads: string[] = [];
     page.on("request", (request) => {
       const path = new URL(request.url()).pathname;
       if (path.startsWith("/api/v1/spoolman")) externalReads.push(path);
     });
-    const preset = await page.request.post("/api/v1/filament-profiles", {
-      data: { name: "Ocean PLA", material_type: "PLA", cost_per_kg: 20 },
-    });
-    expect(preset.ok(), await preset.text()).toBeTruthy();
     await page.goto("/materials");
-    const dialog = page.getByRole("dialog");
-    const roll = page.getByRole("row", { name: /Ocean PLA/ });
-    const save = dialog.getByRole("button", { name: "Save", exact: true });
     await test.step("Save a manufacturer without activating local stock", async () => {
       await page.getByRole("button", { name: "Manufacturers", exact: true }).click();
       await dialog.getByLabel("Name", { exact: true }).fill("Workshop");
@@ -123,12 +134,12 @@ test.describe("Local inventory", () => {
       await dialog.getByLabel("Saved manufacturer").selectOption({ label: "Workshop" });
       await expect(dialog.getByLabel("Tare (g)")).toHaveValue("200");
       await dialog.getByText("Filament and purchase details").click();
-      await dialog.getByLabel("Diameter (mm)").fill("2");
-      await dialog.getByLabel("Density (g/cm³)").fill("1.25");
+      await expect(dialog.getByLabel("Diameter (mm)")).toHaveValue("2");
+      await expect(dialog.getByLabel("Density (g/cm³)")).toHaveValue("1.25");
       await expect(dialog.getByLabel("Purchase price")).toHaveValue("20");
       await dialog.getByLabel("Lot number").fill("OC-42");
-      await dialog.getByRole("button", { name: "Add custom field" }).click();
-      await dialog.getByLabel("Field name").fill("Finish");
+      await dialog.getByLabel("Reuse field").selectOption({ label: "Finish · Text" });
+      await expect(dialog.getByLabel("Value")).toHaveValue("");
       await dialog.getByLabel("Value").fill("Silk");
       await dialog.getByLabel("Reuse field").selectOption({ label: "Cycles · Number" });
       await expect(dialog.getByLabel("Field name").last()).toHaveValue("Cycles");
@@ -158,8 +169,20 @@ test.describe("Local inventory", () => {
       await expect(dialog).toContainText(/375\s*g/);
       expect(externalReads).toEqual([]);
     });
+    await test.step("Change the profile without altering the registered roll", async () => {
+      await page.goto("/profiles?tab=filaments");
+      await page.getByRole("button", { name: "Filament properties" }).click();
+      await expect(dialog.getByLabel("Value")).toHaveValue("Matte");
+      await dialog.getByLabel("Diameter (mm)").fill("1.75");
+      await save.click();
+      await expect(dialog).toHaveCount(0);
+      await page.goto("/materials");
+      await expect(roll).toContainText(/159.16\s*m/);
+      const stock = await (await page.request.get("/api/v1/inventory")).json();
+      expect(stock.spools[0].specifications.diameter_mm).toBe(2);
+      expect(stock.spools[0].specifications.extra.Finish).toBe("Silk");
+    });
     await test.step("Identify the original after registering another roll", async () => {
-      await page.keyboard.press("Escape");
       const more = roll.getByRole("button", { name: /More actions/ });
       await more.click();
       await page.getByRole("menuitem", { name: "Duplicate" }).click();

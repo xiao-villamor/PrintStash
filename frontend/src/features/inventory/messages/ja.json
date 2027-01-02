@@ -136,5 +136,7 @@
   "tagTaken": "先に他のスプールからタグを解除してください。",
   "tagUnknown": "未登録のタグです。スプールを編集して登録してください。",
   "tagLabel": "このタグには PrintStash のラベルが書き込まれています。",
-  "reuseField": "フィールドを再利用"
+  "reuseField": "フィールドを再利用",
+  "filamentProperties": "フィラメントの特性",
+  "sharedProfileFields": "このワークスペースの全員がこれらの項目を閲覧できます。変更は新しいスプールにのみ適用されます。"
 }

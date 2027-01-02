@@ -557,9 +557,15 @@ applies all shares together. If a balance changed, recheck stock first.
 
 ### Reuse inventory fields
 
+In **Profiles → Filaments**, select a local profile and choose **Filament
+properties**. Administrators can set diameter, density and custom fields.
+Anyone signed in can read the profile. New rolls take their initial diameter
+and density from the selected profile. Editing the profile later leaves saved
+rolls unchanged. Edit Spoolman-managed profiles in Spoolman.
+
 In **Materials**, edit a manufacturer or open **Filament and purchase details**
 on a roll. Use **Add custom field** for a new name or **Reuse field** to select
-a name and type already saved on a roll or manufacturer. Enter a value for
+a name and type saved on a roll, manufacturer or filament profile. Enter a value for
 this record and save. For example, a manufacturer’s recommended drying time
 and the actual time on a roll can use the same numeric field with different
 values. Archived rolls also supply suggestions.

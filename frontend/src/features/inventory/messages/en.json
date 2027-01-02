@@ -136,5 +136,7 @@
   "tagTaken": "This tag is already paired. Unlink it from the other spool first.",
   "tagUnknown": "Unknown tag. Edit a spool to pair it.",
   "tagLabel": "This tag already contains a PrintStash label.",
-  "reuseField": "Reuse field"
+  "reuseField": "Reuse field",
+  "filamentProperties": "Filament properties",
+  "sharedProfileFields": "Everyone in this workspace can see these fields. Changes apply only to new rolls."
 }

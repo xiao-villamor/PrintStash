@@ -38,7 +38,7 @@ from app.schemas.printers import (
 )
 from app.schemas.production_costing import JobProductionCost, PrinterExpenses
 from app.schemas.revision_projects import RevisionProjectRead
-from app.schemas.spool_inventory import LocalPrintUsage
+from app.schemas.spool_inventory import CustomFields, LocalPrintUsage
 
 
 class MetadataRead(BaseModel):
@@ -1059,11 +1059,19 @@ class FilamentProfileBase(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=4096)
 
 
-class FilamentProfileCreate(FilamentProfileBase):
+class FilamentProperties(BaseModel):
+    density_g_cm3: float | None = Field(
+        default=None, ge=0.01, le=30, allow_inf_nan=False
+    )
+    diameter_mm: float | None = Field(default=None, ge=0.1, le=10, allow_inf_nan=False)
+    custom_fields: CustomFields | None = None
+
+
+class FilamentProfileCreate(FilamentProfileBase, FilamentProperties):
     model_config = ConfigDict(extra="forbid")
 
 
-class FilamentProfileUpdate(BaseModel):
+class FilamentProfileUpdate(FilamentProperties):
     model_config = ConfigDict(extra="forbid")
 
     name: Optional[str] = Field(default=None, min_length=1, max_length=128)
@@ -1074,6 +1082,9 @@ class FilamentProfileUpdate(BaseModel):
 
 
 class FilamentProfileRead(FilamentProfileBase, EditingBase):
+    custom_fields: CustomFields | None = Field(
+        default=None, exclude_if=lambda fields: fields is None
+    )
     id: int
     usage_count: int = 0
     # Present when this preset mirrors a Spoolman filament — the UI shows a

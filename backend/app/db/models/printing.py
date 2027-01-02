@@ -79,6 +79,9 @@ class FilamentProfile(SQLModel, table=True):
     # didn't — used for accurate mm→grams when a synced spool is selected.
     density_g_cm3: Optional[float] = None
     diameter_mm: Optional[float] = None
+    custom_fields: dict | None = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
 
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)

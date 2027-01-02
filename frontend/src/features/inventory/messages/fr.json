@@ -136,5 +136,7 @@
   "tagTaken": "Dissociez ce tag de l’autre bobine avant de continuer.",
   "tagUnknown": "Tag inconnu. Modifiez une bobine pour l’associer.",
   "tagLabel": "Ce tag contient déjà une adresse PrintStash.",
-  "reuseField": "Réutiliser un champ"
+  "reuseField": "Réutiliser un champ",
+  "filamentProperties": "Propriétés du filament",
+  "sharedProfileFields": "Ces champs sont visibles par tous les membres de cet espace. Les modifications concernent uniquement les nouvelles bobines."
 }

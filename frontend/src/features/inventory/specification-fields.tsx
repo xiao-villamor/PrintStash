@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { filamentProfilesOptions } from "@/lib/queries/profiles";
 import { Disclosure } from "@/components/ui/disclosure";
 import { useId, useState, useMemo } from "react";
 import { Button } from "@/components/ui/button";
@@ -176,11 +178,13 @@ export function CustomFieldEditor({
   const id = useId();
   const text = useInventoryText();
   const inventory = useInventory(false).data;
+  const profiles = useQuery(filamentProfilesOptions()).data;
   const definitions = useMemo(() => {
     const saved = new Map<string, Definition>();
     for (const source of [
       ...(inventory?.spools ?? []).map((row) => row.specifications),
       ...(inventory?.manufacturers ?? []).map((row) => row.custom_fields),
+      ...(profiles ?? []).map((row) => row.custom_fields),
     ]) {
       if (!source) continue;
       const types = new Map(Object.entries(source.extra_types ?? {}));
@@ -192,7 +196,7 @@ export function CustomFieldEditor({
     return [...saved.values()].sort(
       (a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind),
     );
-  }, [inventory]);
+  }, [inventory, profiles]);
   const available = definitions.filter(
     ({ name }) => !extra.some((field) => field.name.trim() === name),
   );

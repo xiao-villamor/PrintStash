@@ -136,5 +136,7 @@
   "tagTaken": "Desvincula primero esta etiqueta de la otra bobina.",
   "tagUnknown": "Etiqueta desconocida. Edita una bobina para vincularla.",
   "tagLabel": "Esta etiqueta ya contiene una dirección de PrintStash.",
-  "reuseField": "Reutilizar campo"
+  "reuseField": "Reutilizar campo",
+  "filamentProperties": "Propiedades del filamento",
+  "sharedProfileFields": "Todos los miembros del espacio de trabajo pueden ver estos campos. Los cambios solo se aplican a las bobinas nuevas."
 }
