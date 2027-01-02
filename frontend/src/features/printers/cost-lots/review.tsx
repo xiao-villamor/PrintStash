@@ -70,9 +70,10 @@ function PrintsTable({
   const electricity = combined || shows((charge) => charge.breakdown.electricity);
   const extras = attempts.some((charge) => Number(charge.breakdown.expenses ?? 0) !== 0);
   const columns = 5 + [material, machine, electricity, extras].filter(Boolean).length;
-  const failed = attempts.filter(
-    (charge) => evidence.get(charge.attempt_id)?.state === "failed",
-  ).length;
+  const failed = attempts.filter((charge) => {
+    const facts = evidence.get(charge.attempt_id);
+    return facts?.state === "failed" && !facts.outcome_unknown;
+  }).length;
   // Show a shared model once, keeping the file and plate on each print.
   const models = new Set(attempts.map((charge) => names.get(charge.attempt_id)?.model));
   const commonModel = models.size === 1 ? models.values().next().value : undefined;
@@ -172,7 +173,7 @@ function PrintsTable({
                       {facts?.finished_at ? date(facts.finished_at) : lotText("unavailable")}
                     </td>
                     <td className="w-0 px-3 py-2">
-                      {facts && <Chip tone={stateTone(facts.state)}>{stateText(facts.state)}</Chip>}
+                      {facts && <Chip tone={stateTone(facts)}>{stateText(facts)}</Chip>}
                     </td>
                     {material && (
                       <td className={cn(cell, wide)}>

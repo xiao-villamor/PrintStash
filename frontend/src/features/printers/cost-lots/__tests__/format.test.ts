@@ -2,7 +2,15 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CostLotCandidate, LotAttemptEvidence } from "@/lib/api/cost-lots";
-import { attemptFacts, missingText, printNames, quantity, reason, stateTone } from "../format";
+import {
+  attemptFacts,
+  missingText,
+  printNames,
+  quantity,
+  reason,
+  stateText,
+  stateTone,
+} from "../format";
 import { lotText } from "../text";
 
 const candidate: CostLotCandidate = {
@@ -15,6 +23,7 @@ const candidate: CostLotCandidate = {
   printer_id: 8,
   printer_name: "Voron",
   state: "completed",
+  outcome_unknown: false,
   finished_at: null,
   build_id: null,
 };
@@ -52,6 +61,7 @@ describe("attemptFacts", () => {
       printer_id: 8,
       plate_index: 2,
       state: "failed",
+      outcome_unknown: false,
       started_at: null,
       finished_at: null,
     };
@@ -88,6 +98,12 @@ describe("lot messages", () => {
     ["cancelled", "warning"],
     ["printing", "neutral"],
   ])("tones %s as %s", (state, tone) => {
-    expect(stateTone(state)).toBe(tone);
+    expect(stateTone({ state, outcome_unknown: false })).toBe(tone);
+  });
+
+  it("does not call a print with an unexplained end failed", () => {
+    const unexplained = { state: "failed", outcome_unknown: true };
+    expect(stateText(unexplained)).toBe("Print outcome unknown");
+    expect(stateTone(unexplained)).toBe("neutral");
   });
 });

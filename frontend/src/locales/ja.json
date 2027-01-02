@@ -8530,6 +8530,7 @@
   "costDashboards.completed": "完了した試行",
   "costDashboards.failed": "失敗した試行",
   "costDashboards.cancelled": "キャンセルされた試行",
+  "costDashboards.unknown": "結果不明の試行",
   "costDashboards.accepted": "合格数",
   "costDashboards.perUnit": "合格品1個あたりの消費電力量",
   "costDashboards.lossLots": "合格品がないロット",

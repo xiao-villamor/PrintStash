@@ -9,7 +9,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from app.core.time import ensure_utc
 from app.db.models.attempt_receipts import ReceiptState
-from app.db.models.types import PrintJobState
+from app.db.models.types import AttemptOutcome
 from app.modules.printing.energy.attribution import Source
 from app.schemas.expenses import CurrencyCode
 
@@ -135,7 +135,7 @@ AdjustmentKind = Literal["credit", "return"]
 
 class ReportTotals(BaseModel):
     attempts: AttemptTotals
-    by_outcome: dict[PrintJobState, AttemptTotals]
+    by_outcome: dict[AttemptOutcome, AttemptTotals]
     manufacturing: ManufacturingTotals
     delivered: DeliveredTotals
     adjustments: LedgerTotal
@@ -159,7 +159,7 @@ class AttemptReference(BaseModel):
 
 class AttemptReport(AttemptReference):
     printer_id: int | None
-    state: PrintJobState
+    state: AttemptOutcome
     started_at: AwareDatetime | None
     finished_at: AwareDatetime
     receipt_state: ReceiptState | None

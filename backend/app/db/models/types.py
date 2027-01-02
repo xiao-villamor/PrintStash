@@ -142,6 +142,15 @@ UNKNOWN_OUTCOMES = frozenset(
 )
 
 
+class AttemptOutcome(StrEnum):
+    """What is known of how a run ended, which its state alone does not say."""
+
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    UNKNOWN = "unknown"
+
+
 class DispatchResolution(StrEnum):
     REBOUND = "rebound"
     PRINTED = "printed"

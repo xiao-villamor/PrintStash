@@ -81,7 +81,10 @@ export function printNames(item: Named): PrintNames {
   };
 }
 
-export function stateText(state: string) {
+type Ending = Pick<CostLotCandidate | LotAttemptEvidence, "state" | "outcome_unknown">;
+
+export function stateText({ state, outcome_unknown }: Ending) {
+  if (outcome_unknown) return uiText("Print outcome unknown");
   const key = states.get(state);
   return key ? uiText(key) : state;
 }
@@ -91,7 +94,7 @@ export function attemptFacts(item: CostLotCandidate | LotAttemptEvidence, names?
   return [
     names?.model ?? lotText("modelUnavailable"),
     ...(names?.printer ? [names.printer] : []),
-    stateText(item.state),
+    stateText(item),
     ...(item.finished_at === null ? [] : [date(item.finished_at)]),
     ...("plate_index" in item && item.plate_index !== null
       ? [lotText("plate", { plate: item.plate_index })]
@@ -110,7 +113,8 @@ export function missingText(code: string) {
 
 const STATE_TONE = { completed: "success", failed: "destructive", cancelled: "warning" } as const;
 
-export function stateTone(state: string) {
+export function stateTone({ state, outcome_unknown }: Ending) {
+  if (outcome_unknown) return "neutral";
   switch (state) {
     case "completed":
     case "failed":

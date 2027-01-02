@@ -37,6 +37,7 @@ const failure: CostLotCandidate = {
   printer_id: 2,
   printer_name: "Workshop SV08",
   state: "failed",
+  outcome_unknown: false,
   finished_at: moment,
   build_id: null,
 };
@@ -96,6 +97,7 @@ const pending: CostLotPreview = {
         printer_id: 2,
         plate_index: 1,
         state: "failed",
+        outcome_unknown: false,
         started_at: null,
         finished_at: moment,
       },
@@ -108,6 +110,7 @@ const pending: CostLotPreview = {
         printer_id: 2,
         plate_index: 1,
         state: "completed",
+        outcome_unknown: false,
         started_at: null,
         finished_at: moment,
       },
@@ -508,6 +511,25 @@ describe("CostLotsPanel", () => {
     await app.user.type(screen.getByRole("textbox", { name: "Accepted" }), "2");
     expect(screen.getByText("Produced units exceed the confirmed assembly maximum.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Confirm quantities" })).toBeDisabled();
+  });
+
+  it.each([
+    { unknown: false, outcome: "Failed", failed: true },
+    { unknown: true, outcome: "Print outcome unknown", failed: false },
+  ])("counts a print as failed only when its end is known: $outcome", async (row) => {
+    const [first, ...rest] = reviewed.evidence.attempts;
+    const attempts = [{ ...first, outcome_unknown: row.unknown }, ...rest];
+    const app = setup({
+      routes: {
+        [`GET ${lotPath}`]: () => json(confirmed),
+        [`POST ${lotPath}/preview`]: () =>
+          json({ ...reviewed, evidence: { ...reviewed.evidence, attempts } }),
+      },
+    });
+    await app.open();
+    await app.preview();
+    expect(screen.getByText(row.outcome)).toBeVisible();
+    expect(screen.queryByText(/1 failed/) !== null).toBe(row.failed);
   });
 
   it("preserves partial costs without closing for a missing attempt cost", async () => {

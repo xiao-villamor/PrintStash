@@ -73,11 +73,22 @@ def from_history_status(
     return FailureCategory.UNKNOWN
 
 
+_UNEXPLAINED_HISTORY = frozenset(
+    {
+        (PrinterProvider.MOONRAKER, "server_exit"),
+        (PrinterProvider.OCTOPRINT, "failure"),
+        (PrinterProvider.CREALITY_LAN, "0"),
+    }
+)
+
+
 def history_error(provider: PrinterProvider | None, status: str) -> str | None:
-    """The error of a run whose history does not say how the print itself ended."""
-    if provider is PrinterProvider.MOONRAKER and status == "server_exit":
-        return PRINT_END_UNEXPLAINED
-    return None
+    """The error of a run whose history does not say how the print itself ended.
+
+    OctoPrint and Creality write one ending for a cancelled and a failed print.
+    """
+    unexplained = (provider, status) in _UNEXPLAINED_HISTORY
+    return PRINT_END_UNEXPLAINED if unexplained else None
 
 
 def set_failure_category(

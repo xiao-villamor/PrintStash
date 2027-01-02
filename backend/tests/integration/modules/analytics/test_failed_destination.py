@@ -73,8 +73,9 @@ class TestFailedDestination:
             (PrintJobState.COMPLETED, {}),
             (PrintJobState.CANCELLED, {}),
             (PrintJobState.PRINTING, {"finished_at": None}),
+            (PrintJobState.FAILED, {"error": "print_end_unexplained"}),
         ],
-        ids=["worked", "cancelled", "printing"],
+        ids=["worked", "cancelled", "printing", "unexplained"],
     )
     def test_a_later_attempt_clears_the_failure(self, ask, ended, state, fields):
         ended(PrintJobState.FAILED)
@@ -114,16 +115,22 @@ class TestFailedDestination:
 
         assert ask().json()["printer"]["id"] == neptune.id
 
-    def test_a_job_queued_again_keeps_its_failure(
-        self, client, auth_headers, ask, ended, neptune
+    @pytest.mark.parametrize(
+        ("error", "fails"),
+        [(None, True), ("print_end_unexplained", False)],
+        ids=["failed", "unexplained"],
+    )
+    def test_a_job_queued_again_keeps_what_was_known_of_it(
+        self, client, auth_headers, ask, ended, neptune, error, fails
     ) -> None:
-        job = ended(PrintJobState.FAILED, retryable=True)
+        job = ended(PrintJobState.FAILED, retryable=True, error=error)
         retried = client.post(
             f"/api/v1/fleet/queue/{job.id}/retry", headers=auth_headers
         )
         assert retried.json()["state"] == "queued", retried.text
 
-        assert ask().json() == {"printer": {"id": neptune.id, "name": "Neptune 4"}}
+        named = {"printer": {"id": neptune.id, "name": "Neptune 4"}}
+        assert ask().json() == (named if fails else None)
 
     @pytest.mark.parametrize("removal", ["trashed", "purged"])
     def test_a_removed_printer_is_reported_without_its_name(

@@ -6,6 +6,8 @@
 
 - **Bambu Lab results.** A print that the printer ends without an error code now shows **Print outcome unknown** instead of a failure, and counts in Statistics only after you say how it came out. A print that the printer reports as finished seconds after such a failure is recorded as completed. Prints already recorded do not change. [Printer guide](docs/provider-support.md#bambu-lab-printers)
 - **Klipper history.** A print whose history entry Moonraker closed because Moonraker itself stopped shows **Print outcome unknown** instead of a failure.
+- **OctoPrint and Creality history.** These printers record a cancelled print and a failed one the same way. Prints read from their history that did not finish now show **Print outcome unknown** instead of a failure.
+- **Figures.** Until you say how it came out, a print with such an end no longer lowers the success rate of a Model, marks the printer where the file last failed, or counts as a loss. Cost reports list it under **Unknown**.
 
 ## 0.19.0
 

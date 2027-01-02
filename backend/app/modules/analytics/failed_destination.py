@@ -9,8 +9,10 @@ from sqlmodel import Session, col, select
 
 from app.db.models import Printer, PrintJob, PrintJobState
 from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.types import AttemptOutcome
 from app.db.scopes import live
 from app.modules.analytics.print_facts import print_outcome
+from app.modules.printing.production_attempts import attempt_outcome
 from app.modules.printing.sent_files import is_print
 
 
@@ -63,7 +65,12 @@ def _last_retried(session: Session, file_id: int) -> _Attempt | None:
     """The newest execution whose job has since been queued again."""
     at = func.coalesce(ProductionAttempt.finished_at, ProductionAttempt.created_at)
     row = session.exec(
-        select(at, ProductionAttempt.printer_id, ProductionAttempt.state)
+        select(
+            at,
+            ProductionAttempt.printer_id,
+            ProductionAttempt.state,
+            ProductionAttempt.error,
+        )
         .join(PrintJob, col(PrintJob.id) == col(ProductionAttempt.job_id))
         .where(
             PrintJob.file_id == file_id,
@@ -75,8 +82,9 @@ def _last_retried(session: Session, file_id: int) -> _Attempt | None:
     ).first()
     if row is None:
         return None
-    ended, printer_id, state = row
-    return _Attempt(ended, printer_id, state is PrintJobState.FAILED)
+    ended, printer_id, state, error = row
+    failed = attempt_outcome(state, error) is AttemptOutcome.FAILED
+    return _Attempt(ended, printer_id, failed)
 
 
 def read_failed_destination(

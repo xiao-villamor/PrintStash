@@ -5,14 +5,16 @@ import { MeasureBar } from "@/components/statistics/measure-bar";
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { OUTCOME_STYLE } from "@/lib/chart-style";
 import { inputClasses } from "@/components/ui/input";
-import type {
-  AttemptReport,
-  AttemptTotals,
-  DeliveredTotals,
-  EnergyTotal,
-  ManufacturingTotals,
-  ReportTotals,
-  TimeCoverage,
+import {
+  listedOutcomes,
+  type AttemptReport,
+  type AttemptTotals,
+  type DeliveredTotals,
+  type EnergyTotal,
+  type ManufacturingTotals,
+  type ReportOutcome,
+  type ReportTotals,
+  type TimeCoverage,
 } from "@/lib/api/cost-reports";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
@@ -22,12 +24,6 @@ import { coverageText, energyText, energyTotalText, valueText } from "./presenta
 import { label, reportText as t, type ReportMessage } from "./text";
 
 const linkClass = "text-sm font-medium underline underline-offset-4 focus-visible:outline-ring";
-const outcomes = ["completed", "failed", "cancelled"] as const;
-const colors = {
-  completed: OUTCOME_STYLE.completed.swatch,
-  failed: OUTCOME_STYLE.failed.swatch,
-  cancelled: OUTCOME_STYLE.cancelled.swatch,
-};
 
 export function Metrics({ entries }: { entries: [string, ReactNode][] }) {
   return (
@@ -151,7 +147,13 @@ const scopeLabels = {
 } satisfies Record<string, ReportMessage>;
 const scopes = ["in_use", "removed", "none"] as const;
 
-function PrinterScopes({ attempts }: { attempts: AttemptReport[] }) {
+function PrinterScopes({
+  attempts,
+  outcomes,
+}: {
+  attempts: AttemptReport[];
+  outcomes: ReportOutcome[];
+}) {
   const { data: printers } = usePrinters();
   if (!printers) return null;
   const inUse = new Set(printers.map(({ id }) => id));
@@ -198,6 +200,7 @@ function PrinterScopes({ attempts }: { attempts: AttemptReport[] }) {
 
 function OutcomeTable({ totals, currency }: { totals: ReportTotals; currency: string }) {
   const { attempts, by_outcome } = totals;
+  const outcomes = listedOutcomes(totals);
   const count = attempts.cost_coverage.eligible;
   const hasCosts = attempts.known_cost !== null;
   const hasEnergy = attempts.energy.known_kwh !== null;
@@ -236,7 +239,9 @@ function OutcomeTable({ totals, currency }: { totals: ReportTotals; currency: st
               className="border-b @max-[32rem]/costs:grid @max-[32rem]/costs:gap-1 @max-[32rem]/costs:py-3"
             >
               <th scope="row" className="text-left font-medium @min-[32rem]/costs:py-3">
-                <span className={"me-2 inline-block size-2.5 rounded-full " + colors[key]} />
+                <span
+                  className={"me-2 inline-block size-2.5 rounded-full " + OUTCOME_STYLE[key].swatch}
+                />
                 {t(key)}
               </th>
               <td className={outcomeCell}>
@@ -284,7 +289,9 @@ export function PrintSummary({
   currency: string;
 }) {
   const { attempts, by_outcome, manufacturing } = totals;
-  const [selected, setSelected] = useState<"allPrints" | (typeof outcomes)[number]>("allPrints");
+  const outcomes = listedOutcomes(totals);
+  const [choice, setSelected] = useState<"allPrints" | ReportOutcome>("allPrints");
+  const selected = outcomes.find((key) => key === choice) ?? "allPrints";
   const scope = selected === "allPrints" ? attempts : by_outcome[selected];
   const { energy, cost_coverage: cost } = attempts;
   const count = cost.eligible;
@@ -332,13 +339,13 @@ export function PrintSummary({
               {outcomes.map((key) => (
                 <div
                   key={key}
-                  className={colors[key]}
+                  className={OUTCOME_STYLE[key].swatch}
                   style={{ width: (by_outcome[key].cost_coverage.eligible / count) * 100 + "%" }}
                 />
               ))}
             </div>
             <OutcomeTable totals={totals} currency={currency} />
-            <PrinterScopes attempts={items} />
+            <PrinterScopes attempts={items} outcomes={outcomes} />
             {!complete && (
               <Link className={linkClass} href="/profiles?tab=printers">
                 {t("pricingHelp")}

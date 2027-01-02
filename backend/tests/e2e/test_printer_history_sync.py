@@ -131,7 +131,7 @@ class TestPrinterHistorySync:
 
         assert response.status_code == 200, response.text
         totals = response.json()["totals"]
-        assert (totals["completed"], totals["cancelled"], totals["failed"]) == (1, 0, 1)
+        assert (totals["completed"], totals["cancelled"], totals["failed"]) == (1, 0, 0)
         assert device.history_requests == 2
         assert device.commands == 0
         e2e_db.expire_all()
@@ -147,6 +147,7 @@ class TestPrinterHistorySync:
             "clip.gcode",
             240,
         )
+        assert stopped.error == "print_end_unexplained"
 
     @pytest.mark.asyncio
     async def test_a_creality_that_never_answers_fails_no_job(

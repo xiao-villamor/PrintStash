@@ -50,6 +50,7 @@ def make_attempt(db_session: Session) -> MakeAttempt:
         *,
         state: PrintJobState = PrintJobState.COMPLETED,
         length: int = 3600,
+        error: str | None = None,
     ) -> int:
         nonlocal ordinal
         ordinal += 1
@@ -61,6 +62,7 @@ def make_attempt(db_session: Session) -> MakeAttempt:
             remote_filename="=HYPERLINK(private.gcode)",
             source=ProductionAttemptSource.MANUAL,
             state=state,
+            error=error,
             progress=1,
             started_at=finished_at - timedelta(seconds=length),
             finished_at=finished_at,

@@ -13,7 +13,8 @@ from app.db.models import (
     PrintJob,
 )
 from app.db.models.production_attempts import ProductionAttempt
-from app.modules.printing.production_attempts import TERMINAL
+from app.db.models.types import AttemptOutcome
+from app.modules.printing.production_attempts import TERMINAL, attempt_outcome
 from app.schemas.cost_lots import (
     LotAssembly,
     LotAttemptEvidence,
@@ -38,6 +39,7 @@ def _physical(row: ProductionAttempt) -> LotAttemptEvidence:
         printer_id=row.printer_id,
         plate_index=row.plate_index,
         state=row.state,
+        outcome_unknown=attempt_outcome(row.state, row.error) is AttemptOutcome.UNKNOWN,
         started_at=_utc(row.started_at),
         finished_at=_utc(row.finished_at),
     )

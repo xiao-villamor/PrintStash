@@ -19,8 +19,9 @@ from app.db.models.cost_lots import CostLot, LotState
 from app.db.models.energy import EnergyBinding
 from app.db.models.energy_rollups import EnergyRollup
 from app.db.models.expense_catalog import ExpensePeriod, ExpensePeriodLine
-from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.production_attempts import TERMINAL, ProductionAttempt
 from app.db.models.shipments import ShipmentAction, ShipmentClaim, ShipmentRevision
+from app.db.models.types import AttemptOutcome
 from app.db.transactions import read_snapshot
 from app.modules.analytics.layout import (
     ID_LIST,
@@ -37,11 +38,11 @@ from app.modules.analytics.outbox import COST_OWNERS, CostChanges, CostOwner
 from app.modules.printing.expenses.reporting.delivery import Delivery
 from app.modules.printing.expenses.reporting.facts import Energy, Entry, Position, micro
 from app.modules.printing.expenses.reporting.projection import (
-    OUTCOMES,
     attempt_components,
     decimal_amount,
     energy_fact,
 )
+from app.modules.printing.production_attempts import attempt_outcome
 from app.schemas.attempt_receipts import EnergySummary, ReceiptRead
 from app.schemas.cost_lots import LotExpenseRead, LotReceipt
 from app.schemas.expense_catalog import ExpenseCopy
@@ -355,6 +356,7 @@ def _attempts(session: Session, owners: Sequence[int] | None) -> Iterator[_Fact]
             col(attempt.printer_id),
             col(attempt.model_id),
             col(attempt.state),
+            col(attempt.error),
             col(attempt.started_at),
             col(attempt.finished_at),
             col(receipt.id),
@@ -367,7 +369,7 @@ def _attempts(session: Session, owners: Sequence[int] | None) -> Iterator[_Fact]
         )
         .select_from(attempt)
         .outerjoin(receipt, col(receipt.id) == latest)
-        .where(col(attempt.state).in_(OUTCOMES), col(attempt.finished_at).is_not(None))
+        .where(col(attempt.state).in_(TERMINAL), col(attempt.finished_at).is_not(None))
         .execution_options(yield_per=32)
     )
     with session.execute(_owned(query, attempt.id, owners)) as rows:
@@ -377,6 +379,7 @@ def _attempts(session: Session, owners: Sequence[int] | None) -> Iterator[_Fact]
             printer,
             model,
             state,
+            error,
             start,
             end,
             receipt_id,
@@ -414,7 +417,7 @@ def _attempts(session: Session, owners: Sequence[int] | None) -> Iterator[_Fact]
                     job,
                     printer,
                     model,
-                    state,
+                    attempt_outcome(state, error),
                     start,
                     end,
                     receipt_id,
@@ -481,7 +484,10 @@ def _lots(session: Session, owners: Sequence[int] | None) -> Iterator[_Fact]:
                 ),
             )
             states = {
-                attempt.attempt_id: attempt.state for attempt in lot.evidence.attempts
+                attempt.attempt_id: AttemptOutcome.UNKNOWN
+                if attempt.outcome_unknown
+                else AttemptOutcome(attempt.state.value)
+                for attempt in lot.evidence.attempts
             }
             for charge in lot.attempts:
                 energy = charge.breakdown.get("energy")

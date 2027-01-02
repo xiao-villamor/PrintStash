@@ -36,6 +36,10 @@ For a new wire protocol:
       `tests/unit/modules/printing/printer_provider/test_provider_conformance.py` — the
       suite then auto-tests the contract (`test_every_provider_is_covered` fails
       until you do).
+- [ ] Endings: list every native state, code and history status that ends a run
+      and [what each one proves](#what-an-ending-proves). Declare the failed ones in
+      `tests/unit/modules/printing/test_failure_categories.py`, whose tables fail
+      until the provider is in them.
 - [ ] Protocol-specific tests in a per-provider module against stood-in
       transports (`tests/unit/modules/printing/test_prusalink.py` style), plus the
       wire-level pack against its emulator
@@ -47,6 +51,21 @@ For a new wire protocol:
 - [ ] Docs: section in `docs/provider-support.md` (behavior, safety rules,
       not-supported list, smoke test) + `docs/known-limitations.md` note;
       changelog entry.
+
+## What an ending proves
+
+A run that ended is `completed`, `cancelled` or `failed` only on the printer's
+word. Evidence that covers two of them, such as one code for a cancelled and a
+failed print, proves only that the run is over: record `PRINT_END_UNEXPLAINED`.
+People then see **Print outcome unknown**, and nothing counts it until someone
+answers.
+
+- Take the meaning of each ending from the maker's documentation or a recording.
+  Emulators repeat what we already believe, so a passing one is no evidence.
+- Test every state the protocol has after an ending, compared with the set the
+  client declares, so a forgotten state fails.
+- Count prints with `print_outcome()` and attempts with `attempt_outcome()`.
+  `state` alone holds `failed` for an unknown outcome too.
 
 ## Safety rules (non-negotiable)
 

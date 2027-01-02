@@ -81,7 +81,7 @@ you added the printer. Other older jobs require a separate history import.
   cancel is confirmed when the printer has stopped.
   The [printer's own history](#printer-history) supplies the prints that
   PrintStash did not see. It does not tell a cancelled print from a failed one,
-  so both are recorded as failed.
+  so both show **Print outcome unknown** until you say how they came out.
 - **Duet 3 SBC** uses the active tool's heater and fan mappings, job byte
   counts and remaining time estimates. Simulations stay out of print totals.
   A print stays under way while the board cancels it or runs its closing macro,

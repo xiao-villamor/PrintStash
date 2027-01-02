@@ -306,7 +306,7 @@ def artifact_outcomes(
     ).all()
     result: list[dict[str, object]] = []
     for file_id in ids:
-        counts: Counter[PrintJobState] = Counter()
+        counts: Counter[PrintJobState | None] = Counter()
         durations: list[int] = []
         filament: list[float] = []
         costs: list[float] = []

@@ -47,6 +47,7 @@ export interface CostLotCandidate {
   printer_id: number | null;
   printer_name: string | null;
   state: string;
+  outcome_unknown: boolean;
   finished_at: string | null;
   build_id: number | null;
 }
@@ -60,6 +61,7 @@ export interface LotAttemptEvidence {
   printer_id: number | null;
   plate_index: number | null;
   state: PrintJobState;
+  outcome_unknown: boolean;
   started_at: string | null;
   finished_at: string | null;
 }

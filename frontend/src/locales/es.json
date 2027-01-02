@@ -8637,6 +8637,7 @@
   "costDashboards.completed": "Intentos completados",
   "costDashboards.failed": "Intentos fallidos",
   "costDashboards.cancelled": "Intentos cancelados",
+  "costDashboards.unknown": "Intentos con resultado desconocido",
   "costDashboards.accepted": "Unidades aceptadas",
   "costDashboards.perUnit": "Energía por unidad aceptada",
   "costDashboards.lossLots": "Lotes sin unidades aceptadas",

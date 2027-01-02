@@ -8530,6 +8530,7 @@
   "costDashboards.completed": "已完成的打印尝试",
   "costDashboards.failed": "失败的打印尝试",
   "costDashboards.cancelled": "已取消的打印尝试",
+  "costDashboards.unknown": "结果未知的打印尝试",
   "costDashboards.accepted": "合格件数",
   "costDashboards.perUnit": "每件合格品的能耗",
   "costDashboards.lossLots": "无合格品的批次",

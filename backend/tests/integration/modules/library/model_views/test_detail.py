@@ -198,6 +198,23 @@ class TestArtifactOutcomes:
         assert (row["completed_count"], row["failed_count"]) == (1, 1)
         assert row["success_rate"] == 0.5
 
+    def test_leaves_an_unexplained_end_out_of_the_success_rate(
+        self, db_session, make_model, make_file, make_print_job
+    ):
+        file = make_file(make_model())
+        make_print_job(file, state=PrintJobState.COMPLETED, started_at=utcnow())
+        make_print_job(
+            file,
+            state=PrintJobState.FAILED,
+            started_at=utcnow(),
+            error="print_end_unexplained",
+        )
+
+        [row] = artifact_outcomes(db_session, file.model_id, [file.id])
+
+        assert (row["print_count"], row["failed_count"]) == (2, 0)
+        assert row["success_rate"] == 1
+
     @pytest.mark.parametrize(
         ("job", "prints"),
         [

@@ -8637,6 +8637,7 @@
   "costDashboards.completed": "Abgeschlossene Versuche",
   "costDashboards.failed": "Fehlgeschlagene Versuche",
   "costDashboards.cancelled": "Abgebrochene Versuche",
+  "costDashboards.unknown": "Versuche mit unbekanntem Ergebnis",
   "costDashboards.accepted": "Akzeptierte Einheiten",
   "costDashboards.perUnit": "Energie je akzeptierter Einheit",
   "costDashboards.lossLots": "Chargen ohne akzeptierte Einheiten",

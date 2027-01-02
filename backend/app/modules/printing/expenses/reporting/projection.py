@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from app.core.time import ensure_utc
 from app.db.models.expense_catalog import ExpenseCategory
-from app.db.models.types import PrintJobState
+from app.db.models.types import AttemptOutcome, PrintJobState
 from app.modules.printing.energy.attribution import Source
 from app.schemas.attempt_receipts import EnergySummary
 from app.schemas.cost_lots import LotReceipt
@@ -29,7 +29,6 @@ from app.schemas.cost_reports import (
 
 from .facts import Attempt, Energy, Entry, known_sum, micro
 
-OUTCOMES = (PrintJobState.COMPLETED, PrintJobState.FAILED, PrintJobState.CANCELLED)
 LOSS_OUTCOMES = (PrintJobState.FAILED, PrintJobState.CANCELLED)
 
 
@@ -227,11 +226,13 @@ class Manufacturing:
         self.costs.append(Decimal(lot.total))
         if lot.loss:
             self.loss_costs.append(Decimal(lot.total))
-        states = {
-            attempt.attempt_id: attempt.state for attempt in lot.evidence.attempts
+        lost = {
+            attempt.attempt_id
+            for attempt in lot.evidence.attempts
+            if attempt.state in LOSS_OUTCOMES and not attempt.outcome_unknown
         }
         for charge in lot.attempts:
-            if states[charge.attempt_id] in LOSS_OUTCOMES:
+            if charge.attempt_id in lost:
                 self.failed_count += 1
                 if charge.total is not None:
                     self.failed_costs.append(Decimal(charge.total))
@@ -347,7 +348,7 @@ class Group:
                 outcome: attempt_totals(
                     [item for item in self.attempts if item.state is outcome]
                 )
-                for outcome in OUTCOMES
+                for outcome in AttemptOutcome
             },
             manufacturing=self.manufacturing.totals(),
             delivered=DeliveredTotals(

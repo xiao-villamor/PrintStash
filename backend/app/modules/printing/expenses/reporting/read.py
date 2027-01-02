@@ -25,10 +25,11 @@ from app.db.models.energy import (
     Quantity,
 )
 from app.db.models.expense_catalog import ExpensePeriod, ExpensePeriodLine
-from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.production_attempts import TERMINAL, ProductionAttempt
 from app.db.models.shipments import Shipment, ShipmentAction, ShipmentRevision
 from app.db.scopes import live
 from app.db.transactions import read_snapshot
+from app.modules.printing.production_attempts import attempt_outcome
 from app.schemas.attempt_receipts import ReceiptRead
 from app.schemas.cost_lots import LotExpenseRead, LotReceipt
 from app.schemas.cost_reports import (
@@ -53,7 +54,6 @@ from app.schemas.shipments import ShipmentRead
 from .delivery import Delivery
 from .facts import Attempt, Energy, Entry, Position, Reading, micro
 from .projection import (
-    OUTCOMES,
     Group,
     attempt_components,
     attempt_entries,
@@ -209,6 +209,7 @@ def _attempts(session: Session, report: _Report) -> None:
             col(attempt.started_at),
             col(attempt.finished_at),
             col(attempt.state),
+            col(attempt.error),
             receipt,
         )
         .select_from(attempt)
@@ -218,7 +219,7 @@ def _attempts(session: Session, report: _Report) -> None:
             col(attempt.finished_at) < _naive(cut.end),
             col(attempt.finished_at) <= _naive(cut.as_of),
             col(attempt.created_at) <= _naive(cut.as_of),
-            col(attempt.state).in_(OUTCOMES),
+            col(attempt.state).in_(TERMINAL),
             or_(col(receipt.currency).is_(None), col(receipt.currency) == cut.currency),
         )
         .order_by(col(attempt.finished_at), col(attempt.id))
@@ -233,6 +234,7 @@ def _attempts(session: Session, report: _Report) -> None:
         started,
         finished,
         state,
+        error,
         saved,
     ) in session.execute(query):
         report.source_row()
@@ -266,7 +268,7 @@ def _attempts(session: Session, report: _Report) -> None:
                 receipt_version=saved.version if saved is not None else None,
             ),
             printer_id=printer_id,
-            state=state,
+            state=attempt_outcome(state, error),
             started_at=ensure_utc(started) if started is not None else None,
             finished_at=ensure_utc(finished),
             currency=currency,
