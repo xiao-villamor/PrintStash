@@ -1,11 +1,12 @@
 import { Disclosure } from "@/components/ui/disclosure";
-import { useId, useState } from "react";
+import { useId, useState, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { uiText } from "@/lib/locale";
 import { draftSpecifications, type Draft } from "./specifications";
 import { TextField } from "./spool-form";
+import { useInventory } from "./queries";
 import { useInventoryText } from "./text";
 
 export function SpecificationFields({
@@ -19,13 +20,6 @@ export function SpecificationFields({
   const id = useId();
   const [open, setOpen] = useState(false);
   const update = (patch: Partial<Draft>) => onChange({ ...draft, ...patch });
-  const changeField = (
-    key: number,
-    patch: Partial<Pick<Draft["extra"][number], "name" | "value" | "kind">>,
-  ) =>
-    update({
-      extra: draft.extra.map((field) => (field.id === key ? { ...field, ...patch } : field)),
-    });
   return (
     <Disclosure
       className="sm:col-span-2"
@@ -87,68 +81,7 @@ export function SpecificationFields({
             />
           </FormField>
         </div>
-        {draft.extra.map(({ name, value, kind, id: key }, index) => {
-          const repeated = draft.extra
-            .slice(0, index)
-            .some((field) => field.name.trim() === name.trim());
-          return (
-            <div key={key} className="grid gap-2 border-t pt-3 sm:col-span-2 sm:grid-cols-3">
-              <FormField label={text("field")} htmlFor={id + key}>
-                <Input
-                  id={id + key}
-                  required
-                  maxLength={200}
-                  ref={(input) => {
-                    input?.setCustomValidity(
-                      repeated
-                        ? text("repeated")
-                        : name && !name.trim()
-                          ? uiText("This field is required.")
-                          : "",
-                    );
-                  }}
-                  value={name}
-                  onChange={(event) => changeField(key, { name: event.target.value })}
-                />
-              </FormField>
-              <FieldType
-                kind={kind}
-                onChange={(next) => changeField(key, { kind: next, value: "" })}
-              />
-              <CustomValue
-                kind={kind}
-                value={value}
-                onChange={(next) => changeField(key, { value: next })}
-              />
-              <Button
-                className="justify-self-start"
-                variant="ghost"
-                size="xs"
-                type="button"
-                onClick={() => update({ extra: draft.extra.filter((field) => field.id !== key) })}
-              >
-                {text("remove")}
-              </Button>
-            </div>
-          );
-        })}
-        <Button
-          className="justify-self-start sm:col-span-2"
-          variant="outline"
-          type="button"
-          size="sm"
-          disabled={draft.extra.length >= 32}
-          onClick={() =>
-            update({
-              extra: [
-                ...draft.extra,
-                { name: "", kind: "text", value: "", id: (draft.extra.at(-1)?.id ?? -1) + 1 },
-              ],
-            })
-          }
-        >
-          {text("addField")}
-        </Button>
+        <CustomFieldEditor extra={draft.extra} onChange={(extra) => update({ extra })} />
       </div>
     </Disclosure>
   );
@@ -227,5 +160,129 @@ function CustomValue({
         />
       )}
     </FormField>
+  );
+}
+
+type Extra = Draft["extra"];
+type Definition = Pick<Extra[number], "name" | "kind">;
+
+export function CustomFieldEditor({
+  extra,
+  onChange,
+}: {
+  extra: Extra;
+  onChange: (fields: Extra) => void;
+}) {
+  const id = useId();
+  const text = useInventoryText();
+  const inventory = useInventory(false).data;
+  const definitions = useMemo(() => {
+    const saved = new Map<string, Definition>();
+    for (const source of [
+      ...(inventory?.spools ?? []).map((row) => row.specifications),
+      ...(inventory?.manufacturers ?? []).map((row) => row.custom_fields),
+    ]) {
+      if (!source) continue;
+      const types = new Map(Object.entries(source.extra_types ?? {}));
+      for (const name of Object.keys(source.extra)) {
+        const kind = types.get(name) ?? "text";
+        saved.set(kind + ":" + name, { name, kind });
+      }
+    }
+    return [...saved.values()].sort(
+      (a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind),
+    );
+  }, [inventory]);
+  const available = definitions.filter(
+    ({ name }) => !extra.some((field) => field.name.trim() === name),
+  );
+  const add = ({ name, kind }: Definition) =>
+    onChange([...extra, { name, kind, value: "", id: (extra.at(-1)?.id ?? -1) + 1 }]);
+  const changeField = (
+    key: number,
+    patch: Partial<Pick<Draft["extra"][number], "name" | "value" | "kind">>,
+  ) => onChange(extra.map((field) => (field.id === key ? { ...field, ...patch } : field)));
+
+  return (
+    <>
+      {extra.map(({ name, value, kind, id: key }, index) => {
+        const repeated = extra.slice(0, index).some((field) => field.name.trim() === name.trim());
+        return (
+          <div key={key} className="grid gap-2 border-t pt-3 sm:col-span-2 sm:grid-cols-3">
+            <FormField label={text("field")} htmlFor={id + key}>
+              <Input
+                id={id + key}
+                required
+                maxLength={200}
+                ref={(input) => {
+                  input?.setCustomValidity(
+                    repeated
+                      ? text("repeated")
+                      : name && !name.trim()
+                        ? uiText("This field is required.")
+                        : "",
+                  );
+                }}
+                value={name}
+                onChange={(event) => changeField(key, { name: event.target.value })}
+              />
+            </FormField>
+            <FieldType
+              kind={kind}
+              onChange={(next) => changeField(key, { kind: next, value: "" })}
+            />
+            <CustomValue
+              kind={kind}
+              value={value}
+              onChange={(next) => changeField(key, { value: next })}
+            />
+            <Button
+              className="justify-self-start"
+              variant="ghost"
+              size="xs"
+              type="button"
+              onClick={() => onChange(extra.filter((field) => field.id !== key))}
+            >
+              {text("remove")}
+            </Button>
+          </div>
+        );
+      })}
+
+      <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+        <Button
+          variant="outline"
+          type="button"
+          size="sm"
+          disabled={extra.length >= 32}
+          onClick={() => add({ name: "", kind: "text" })}
+        >
+          {text("addField")}
+        </Button>
+        {available.length > 0 && (
+          <select
+            className="h-9 min-w-0 max-w-full rounded-md border border-field-edge bg-field-surface px-2 text-sm"
+            aria-label={text("reuseField")}
+            value=""
+            disabled={extra.length >= 32}
+            onChange={(event) => {
+              const selected = available.find(
+                ({ kind, name }) => kind + ":" + name === event.target.value,
+              );
+              if (selected) add(selected);
+            }}
+          >
+            <option value="" disabled>
+              {text("reuseField")}
+            </option>
+            {available.map(({ name, kind }) => (
+              <option key={kind + ":" + name} value={kind + ":" + name}>
+                {name} · {text(kind)}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+    </>
   );
 }

@@ -70,7 +70,7 @@ def scalar_type(raw: str) -> CustomFieldType | None:
     return None
 
 
-class SpoolSpecifications(BaseModel):
+class RollProperties(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     product_id: Label | None = None
@@ -83,6 +83,11 @@ class SpoolSpecifications(BaseModel):
     opened_on: date | None = None
     lot: Label | None = None
     notes: str | None = Field(default=None, max_length=4000)
+
+
+class CustomFields(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
     extra: dict[Label, Label] = Field(default_factory=dict, max_length=32)
 
     extra_types: dict[Label, CustomFieldType] = Field(
@@ -120,6 +125,10 @@ class SpoolSpecifications(BaseModel):
             for key, value in self.extra.items()
         }
 
+
+class SpoolSpecifications(CustomFields, RollProperties):
+    """Keep the original property order for previously recorded opening requests."""
+
     def length_m(self, grams: float) -> float | None:
         if self.density_g_cm3 is None or self.diameter_mm is None:
             return None
@@ -146,6 +155,7 @@ class LocalSpoolRead(BaseModel):
 
 
 class ManufacturerCreate(BaseModel):
+    custom_fields: CustomFields | None = None
     model_config = ConfigDict(extra="forbid", frozen=True)
     name: Label
     tare_g: Grams | None
@@ -157,6 +167,9 @@ class ManufacturerUpdate(ManufacturerCreate):
 
 
 class ManufacturerRead(BaseModel):
+    custom_fields: CustomFields | None = Field(
+        default=None, exclude_if=lambda fields: fields is None
+    )
     id: UUID
     revision: Revision
     name: Label

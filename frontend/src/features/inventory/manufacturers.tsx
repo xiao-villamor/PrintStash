@@ -7,6 +7,8 @@ import { uiText } from "@/lib/locale";
 import type { Manufacturer } from "@/types/inventory";
 import { readWeight } from "./balance";
 import { useInventory, useManufacturerWrite } from "./queries";
+import { CustomFieldEditor } from "./specification-fields";
+import { draftFields, serializeFields } from "./specifications";
 import { SpoolForm, TextField, WeightField } from "./spool-form";
 import { useInventoryText } from "./text";
 
@@ -52,6 +54,7 @@ export function ManufacturersDialog({ open, onClose }: { open: boolean; onClose:
   const [name, setName] = useState("");
   const [tare, setTare] = useState("");
   const [notes, setNotes] = useState("");
+  const [fields, setFields] = useState(() => draftFields());
   const [confirm, setConfirm] = useState(false);
   const id = useId();
   function select(row: Manufacturer | null) {
@@ -60,6 +63,7 @@ export function ManufacturersDialog({ open, onClose }: { open: boolean; onClose:
     setName(row?.name ?? "");
     setTare(String(row?.tare_g ?? ""));
     setNotes(row?.notes ?? "");
+    setFields(draftFields(row?.custom_fields));
   }
   const problem = write.error
     ? parseApiError(write.error).status === 409
@@ -113,6 +117,7 @@ export function ManufacturersDialog({ open, onClose }: { open: boolean; onClose:
               name: name.trim(),
               tare_g: "grams" in mass ? mass.grams : null,
               notes: notes.trim() || null,
+              custom_fields: fields.length ? serializeFields(fields) : null,
             },
           },
           { onSuccess: onClose },
@@ -148,6 +153,7 @@ export function ManufacturersDialog({ open, onClose }: { open: boolean; onClose:
           onChange={(event) => setNotes(event.target.value)}
         />
       </FormField>
+      <CustomFieldEditor extra={fields} onChange={setFields} />
     </SpoolForm>
   );
 }

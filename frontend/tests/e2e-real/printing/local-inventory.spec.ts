@@ -105,6 +105,10 @@ test.describe("Local inventory", () => {
       await page.getByRole("button", { name: "Manufacturers", exact: true }).click();
       await dialog.getByLabel("Name", { exact: true }).fill("Workshop");
       await dialog.getByLabel("Tare (g)").fill("200");
+      await dialog.getByRole("button", { name: "Add custom field" }).click();
+      await dialog.getByLabel("Field name").fill("Cycles");
+      await dialog.getByLabel("Field type").selectOption("number");
+      await dialog.getByLabel("Value").fill("12");
       await save.click();
       await expect(dialog).toHaveCount(0);
       await page.reload();
@@ -126,9 +130,10 @@ test.describe("Local inventory", () => {
       await dialog.getByRole("button", { name: "Add custom field" }).click();
       await dialog.getByLabel("Field name").fill("Finish");
       await dialog.getByLabel("Value").fill("Silk");
-      await dialog.getByRole("button", { name: "Add custom field" }).click();
-      await dialog.getByLabel("Field name").last().fill("Cycles");
-      await dialog.getByLabel("Field type").last().selectOption("number");
+      await dialog.getByLabel("Reuse field").selectOption({ label: "Cycles · Number" });
+      await expect(dialog.getByLabel("Field name").last()).toHaveValue("Cycles");
+      await expect(dialog.getByLabel("Field type").last()).toHaveValue("number");
+      await expect(dialog.getByLabel("Value").last()).toHaveValue("");
       await dialog.getByLabel("Value").last().fill("4");
       await save.click();
       await expect(roll).toBeVisible();
@@ -144,6 +149,9 @@ test.describe("Local inventory", () => {
       await page.reload();
       await expect(roll).toBeVisible();
       await expect(roll.getByText(/625\s*g/)).toBeVisible();
+      const stock = await (await page.request.get("/api/v1/inventory")).json();
+      expect(stock.manufacturers[0].custom_fields.extra.Cycles).toBe("12");
+      expect(stock.spools[0].specifications.extra.Cycles).toBe("4");
       await expect(roll).toContainText(/159.16\s*m/);
       await page.getByRole("button", { name: "History" }).click();
       await expect(dialog).toContainText("After the enclosure print");

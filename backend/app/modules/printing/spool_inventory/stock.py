@@ -33,6 +33,7 @@ from app.modules.printing.spool_inventory import compat, ledger, source
 from app.schemas.spool_compat import LengthUse, SpoolRecord, WeightUse
 from app.schemas.spool_inventory import (
     MAX_GRAMS,
+    CustomFields,
     InventoryRead,
     InventorySource,
     LocalPrintUsage,
@@ -454,6 +455,9 @@ def report_usage(
 
 def _manufacturer(row: LocalManufacturer) -> ManufacturerRead:
     return ManufacturerRead(
+        custom_fields=CustomFields.model_validate(row.custom_fields)
+        if row.custom_fields
+        else None,
         id=row.id,
         name=row.name,
         revision=row.revision,
@@ -498,6 +502,11 @@ def save_manufacturer(
         row.name_key = key
         row.tare_mg = _tare_milligrams(payload.tare_g)
         row.notes = payload.notes
+        if "custom_fields" in payload.model_fields_set:
+            fields = payload.custom_fields
+            row.custom_fields = (
+                fields.model_dump(mode="json") if fields and fields.extra else None
+            )
         session.add(row)
         session.flush()
         result = _manufacturer(row)

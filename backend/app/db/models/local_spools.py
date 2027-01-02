@@ -101,3 +101,6 @@ class LocalManufacturer(SQLModel, table=True):
     name_key: str = Field(max_length=600, unique=True)
     tare_mg: int | None = Field(default=None, sa_type=BigInteger)
     notes: str | None = Field(default=None, max_length=4000)
+    custom_fields: dict | None = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )

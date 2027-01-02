@@ -3,7 +3,12 @@ export type InventorySource = "local" | "unconfigured" | "spoolman";
 
 export type CustomFieldType = "number" | "boolean" | "date";
 
-export interface SpoolSpecifications {
+export interface CustomFields {
+  extra_types?: Record<string, CustomFieldType>;
+  extra: Record<string, string>;
+}
+
+export interface SpoolSpecifications extends CustomFields {
   product_id?: string | null;
   diameter_mm: number | null;
   density_g_cm3: number | null;
@@ -12,8 +17,6 @@ export interface SpoolSpecifications {
   opened_on: string | null;
   lot: string | null;
   notes: string | null;
-  extra_types?: Record<string, CustomFieldType>;
-  extra: Record<string, string>;
 }
 
 export interface SpoolDetails {
@@ -42,6 +45,7 @@ export interface Spool extends SpoolOpening {
 }
 
 export interface ManufacturerDetails {
+  custom_fields?: CustomFields | null;
   name: string;
   tare_g: number | null;
   notes: string | null;

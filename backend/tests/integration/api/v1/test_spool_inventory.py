@@ -1281,6 +1281,42 @@ class TestManufacturers:
     path = INVENTORY + "/manufacturers"
     draft = {"name": "  Werkstatt  ", "tare_g": 145.125, "notes": "Cardboard"}
 
+    def test_typed_fields_survive_legacy_edits_until_explicitly_cleared(
+        self, client: TestClient, auth_headers
+    ):
+        fields = {
+            "extra": {"Certified": "false", "Cycles": "4"},
+            "extra_types": {"Certified": "boolean", "Cycles": "number"},
+        }
+        created = client.post(
+            self.path,
+            headers=auth_headers,
+            json={**self.draft, "custom_fields": fields},
+        )
+        assert created.status_code == 201, created.text
+        path = f"{self.path}/{created.json()['id']}"
+        changes = {**self.draft, "revision": 1}
+        invalid = {**fields, "extra": {"Certified": "sometimes", "Cycles": "4"}}
+        assert (
+            client.put(
+                path, headers=auth_headers, json={**changes, "custom_fields": invalid}
+            ).status_code
+            == 422
+        )
+        assert (
+            client.put(path, headers=auth_headers, json=changes).json()["custom_fields"]
+            == fields
+        )
+        saved = client.get(INVENTORY, headers=auth_headers).json()["manufacturers"][0]
+        assert saved["custom_fields"] == fields
+        cleared = client.put(
+            path,
+            headers=auth_headers,
+            json={**changes, "revision": 2, "custom_fields": None},
+        )
+        assert cleared.status_code == 200
+        assert "custom_fields" not in cleared.json()
+
     def test_defaults_are_independent_of_physical_rolls(
         self, client: TestClient, auth_headers
     ):

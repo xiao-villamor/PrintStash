@@ -555,6 +555,15 @@ Enter only the amount still owed after any manual weighing. A combined printer
 measurement cannot tell which roll supplied how much. **Save accounting**
 applies all shares together. If a balance changed, recheck stock first.
 
+### Reuse inventory fields
+
+In **Materials**, edit a manufacturer or open **Filament and purchase details**
+on a roll. Use **Add custom field** for a new name or **Reuse field** to select
+a name and type already saved on a roll or manufacturer. Enter a value for
+this record and save. For example, a manufacturer’s recommended drying time
+and the actual time on a roll can use the same numeric field with different
+values. Archived rolls also supply suggestions.
+
 ### Import a Spoolman snapshot
 
 On an installation without a saved Spoolman connection, an administrator

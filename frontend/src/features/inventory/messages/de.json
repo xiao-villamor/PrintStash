@@ -135,5 +135,6 @@
   "unlinkTag": "NFC-Tag trennen",
   "tagTaken": "Trenne diesen Tag zuerst von der anderen Spule.",
   "tagUnknown": "Unbekannter Tag. Bearbeite eine Spule, um ihn zuzuordnen.",
-  "tagLabel": "Dieser Tag enthält bereits eine PrintStash-Adresse."
+  "tagLabel": "Dieser Tag enthält bereits eine PrintStash-Adresse.",
+  "reuseField": "Feld wiederverwenden"
 }

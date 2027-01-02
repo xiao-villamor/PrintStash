@@ -11603,6 +11603,44 @@
         "title": "CustomFieldType",
         "type": "string"
       },
+      "CustomFields": {
+        "additionalProperties": false,
+        "properties": {
+          "extra": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[^\\x00-\\x1f\\x7f]+$": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Extra",
+            "type": "object"
+          },
+          "extra_types": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[^\\x00-\\x1f\\x7f]+$": {
+                "$ref": "#/components/schemas/CustomFieldType"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Extra Types",
+            "type": "object"
+          }
+        },
+        "title": "CustomFields",
+        "type": "object"
+      },
       "DashboardCreate": {
         "additionalProperties": false,
         "properties": {
@@ -25617,6 +25655,16 @@
       "ManufacturerCreate": {
         "additionalProperties": false,
         "properties": {
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -25663,6 +25711,16 @@
       },
       "ManufacturerRead": {
         "properties": {
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -25717,6 +25775,16 @@
       "ManufacturerUpdate": {
         "additionalProperties": false,
         "properties": {
+          "custom_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -51393,6 +51461,7 @@
       },
       "SpoolSpecifications": {
         "additionalProperties": false,
+        "description": "Keep the original property order for previously recorded opening requests.",
         "properties": {
           "density_g_cm3": {
             "anyOf": [

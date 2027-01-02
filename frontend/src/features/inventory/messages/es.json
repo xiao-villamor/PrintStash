@@ -135,5 +135,6 @@
   "unlinkTag": "Desvincular etiqueta NFC",
   "tagTaken": "Desvincula primero esta etiqueta de la otra bobina.",
   "tagUnknown": "Etiqueta desconocida. Edita una bobina para vincularla.",
-  "tagLabel": "Esta etiqueta ya contiene una dirección de PrintStash."
+  "tagLabel": "Esta etiqueta ya contiene una dirección de PrintStash.",
+  "reuseField": "Reutilizar campo"
 }

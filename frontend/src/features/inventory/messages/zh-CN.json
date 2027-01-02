@@ -135,5 +135,6 @@
   "unlinkTag": "解除 NFC 标签绑定",
   "tagTaken": "请先将此标签与其他线盘解绑。",
   "tagUnknown": "未知标签。请编辑线盘以绑定。",
-  "tagLabel": "此标签已包含 PrintStash 地址。"
+  "tagLabel": "此标签已包含 PrintStash 地址。",
+  "reuseField": "复用字段"
 }

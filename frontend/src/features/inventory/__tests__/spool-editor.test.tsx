@@ -39,6 +39,38 @@ async function fillRequired(dialog: Dialog) {
 }
 
 describe("AddSpoolDialog", () => {
+  it("reuses each name and type once without copying another roll's value", async () => {
+    const specs = {
+      price: null,
+      diameter_mm: null,
+      density_g_cm3: null,
+      opened_on: null,
+      purchased_on: null,
+      lot: null,
+      notes: null,
+      extra: { Dry: "false" },
+      extra_types: { Dry: "boolean" } as const,
+    };
+    renderInventory([
+      aLocalSpool({ specifications: specs }),
+      aLocalSpool({ id: 9, specifications: specs }),
+      aLocalSpool({
+        id: 10,
+        specifications: { ...specs, extra: { Dry: "unknown" }, extra_types: {} },
+      }),
+    ]);
+    const dialog = await openAdd();
+    await userEvent.click(dialog.getByText("Filament and purchase details"));
+    const picker = dialog.getByLabelText("Reuse field");
+    expect(within(picker).getAllByRole("option")).toHaveLength(3);
+    await userEvent.selectOptions(picker, "boolean:Dry");
+    expect(dialog.getByLabelText("Field name")).toHaveValue("Dry");
+    expect(dialog.getByLabelText("Value")).toHaveValue("");
+    expect(dialog.queryByLabelText("Reuse field")).toBeNull();
+    await userEvent.click(dialog.getByRole("button", { name: "Remove field" }));
+    expect(dialog.getByLabelText("Reuse field")).toBeVisible();
+  });
+
   it("replaces a suggested tare until the operator supplies a measurement", async () => {
     renderInventory([], {
       routes: {

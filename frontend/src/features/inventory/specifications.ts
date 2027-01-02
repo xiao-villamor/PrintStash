@@ -1,7 +1,6 @@
-import type { CustomFieldType, SpoolSpecifications } from "@/types/inventory";
+import type { CustomFields, CustomFieldType, SpoolSpecifications } from "@/types/inventory";
 
 export function draftSpecifications(specs?: SpoolSpecifications, duplicate = false) {
-  const types = new Map(Object.entries(specs?.extra_types ?? {}));
   return {
     product_id: specs?.product_id ?? "",
     diameter_mm: String(specs?.diameter_mm ?? ""),
@@ -11,12 +10,7 @@ export function draftSpecifications(specs?: SpoolSpecifications, duplicate = fal
     opened_on: duplicate ? "" : (specs?.opened_on ?? ""),
     lot: specs?.lot ?? "",
     notes: specs?.notes ?? "",
-    extra: Object.entries(specs?.extra ?? {}).map(([name, value], id) => ({
-      name,
-      value,
-      id,
-      kind: types.get(name) ?? ("text" as const),
-    })),
+    extra: draftFields(specs),
   };
 }
 
@@ -25,9 +19,6 @@ export type Draft = ReturnType<typeof draftSpecifications>;
 export function serializeSpecifications(draft: Draft): SpoolSpecifications | null {
   const { extra, ...values } = draft;
   if (!extra.length && !Object.values(values).some((value) => value.trim())) return null;
-  const types: Record<string, CustomFieldType> = Object.fromEntries(
-    extra.flatMap(({ name, kind }) => (kind === "text" ? [] : [[name.trim(), kind]])),
-  );
   const specs: SpoolSpecifications = {
     product_id: draft.product_id || null,
     diameter_mm: draft.diameter_mm ? Number(draft.diameter_mm) : null,
@@ -37,6 +28,26 @@ export function serializeSpecifications(draft: Draft): SpoolSpecifications | nul
     opened_on: draft.opened_on || null,
     lot: draft.lot.trim() || null,
     notes: draft.notes.trim() || null,
+    ...serializeFields(extra),
+  };
+  return specs;
+}
+
+export function draftFields(specs?: CustomFields | null) {
+  const types = new Map(Object.entries(specs?.extra_types ?? {}));
+  return Object.entries(specs?.extra ?? {}).map(([name, value], id) => ({
+    name,
+    value,
+    id,
+    kind: types.get(name) ?? ("text" as const),
+  }));
+}
+
+export function serializeFields(extra: Draft["extra"]): CustomFields {
+  const types: Record<string, CustomFieldType> = Object.fromEntries(
+    extra.flatMap(({ name, kind }) => (kind === "text" ? [] : [[name.trim(), kind]])),
+  );
+  const specs: CustomFields = {
     extra: Object.fromEntries(
       extra.map(({ name, value, kind }) => [
         name.trim(),

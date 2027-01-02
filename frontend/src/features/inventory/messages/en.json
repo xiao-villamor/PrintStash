@@ -135,5 +135,6 @@
   "unlinkTag": "Unlink NFC tag",
   "tagTaken": "This tag is already paired. Unlink it from the other spool first.",
   "tagUnknown": "Unknown tag. Edit a spool to pair it.",
-  "tagLabel": "This tag already contains a PrintStash label."
+  "tagLabel": "This tag already contains a PrintStash label.",
+  "reuseField": "Reuse field"
 }
