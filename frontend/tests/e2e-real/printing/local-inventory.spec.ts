@@ -27,6 +27,38 @@ async function attachReader(page: Page, frame: string) {
 }
 
 test.describe("Local inventory", () => {
+  test("a live migration rejects consumption after preview", async ({ site }) => {
+    const shop = await openWorkshop(site, []);
+    await trackSpools(shop);
+    const { page, installation } = shop;
+    await page.goto("/materials");
+    await page.getByRole("button", { name: "Preview migration" }).click();
+    const dialog = page.getByRole("dialog", { name: "Preview migration" });
+    const load = dialog.getByRole("button", { name: "Read from Spoolman" });
+    await load.click();
+    await expect(dialog).toContainText("Connected server");
+    const use = await page.request.put(`${installation.emulator}/spoolman/api/v1/spool/1/use`, {
+      data: { use_weight: 125 },
+    });
+    expect(use.ok()).toBeTruthy();
+    const consent = dialog.getByRole("checkbox");
+    const commit = dialog.getByRole("button", { name: "Switch to local inventory" });
+    await expect(consent).toHaveCSS("width", "24px");
+    await expect(consent).toHaveCSS("height", "24px");
+    await consent.click();
+    await expect(consent).toBeChecked();
+    await commit.click();
+    await expect(dialog).toContainText("The inventory or assignments changed");
+    await load.click();
+    await expect(dialog).toContainText("875 g");
+    await expect(commit).toBeDisabled();
+    await consent.click();
+    await commit.click();
+    await expect(dialog).toBeHidden();
+    await page.reload();
+    await expect(page.getByRole("row", { name: /Mock PLA Black/ })).toContainText(/875\s*g/);
+  });
+
   test("a connected workshop switches verified manual feeds to local rolls", async ({ site }) => {
     const shop = await openWorkshop(site, []);
     await trackSpools(shop);
@@ -168,7 +200,7 @@ test.describe("Local inventory", () => {
       ),
     });
     await expect(dialog).toContainText("Rear holder");
-    await expect(dialog.getByText("Missing from file")).toHaveCount(2);
+    await expect(dialog.getByText("Missing from inventory")).toHaveCount(2);
     await expect(dialog).toContainText(`Print #${queued.id} · Spool #${roll.id}`);
     await expect(dialog.getByRole("button", { name: /Import/ })).toHaveCount(0);
     await expect(dialog).toContainText("330 g of active stock");

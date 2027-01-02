@@ -3,16 +3,20 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.responses import PlainTextResponse
 from prometheus_client import CONTENT_TYPE_LATEST
+from pydantic import ValidationError
 from sqlmodel import Session
 
 from app.core.security import require_auth, require_superuser
 from app.db.integer_range import MAX_INTEGER
 from app.db.models import User
 from app.db.session import get_session
+from app.db.stored_ids import stored_id
+from app.modules.printing import spool_consumption_admin, spoolman_editing
 from app.modules.printing.spool_inventory import catalog, metrics, stock
+from app.modules.printing.spoolman import SpoolmanClient, SpoolmanError
 from app.schemas.spool_inventory import (
     CatalogPage,
     FieldDefinitionCreate,
@@ -28,6 +32,7 @@ from app.schemas.spool_inventory import (
     SpoolWeigh,
 )
 from app.schemas.spoolman_snapshot import (
+    ConnectedSwitch,
     ImportPreview,
     ImportReceipt,
     InventorySwitch,
@@ -161,3 +166,47 @@ def switch_inventory(
     return stock.import_snapshot(
         session, actor, payload.snapshot, switch_token=payload.preview
     )
+
+
+async def _connected_snapshot(actor: User, session: Session) -> SpoolmanSnapshot:
+    actor_id, version = stored_id(actor), actor.auth_version
+    edit, config = spoolman_editing.read(session)
+    if (
+        not config
+        or not config.spoolman_enabled
+        or not config.spoolman_base_url
+        or config.local_inventory_enabled
+    ):
+        raise HTTPException(status_code=409, detail="spoolman_not_connected")
+    client = SpoolmanClient(config.spoolman_base_url, config.spoolman_api_key)
+    session.rollback()
+    try:
+        rows = await client.list_spools(include_archived=True)
+    except SpoolmanError as exc:
+        raise HTTPException(status_code=503, detail=exc.public_detail()) from exc
+    spool_consumption_admin.require_current_admin(session, actor_id, version)
+    current, _ = spoolman_editing.read(session)
+    if current != edit:
+        raise HTTPException(status_code=409, detail="spool_selection_target_changed")
+    try:
+        return SpoolmanSnapshot.model_validate(
+            sorted(rows, key=lambda row: row.get("id", 0))
+        )
+    except ValidationError:
+        raise HTTPException(
+            status_code=422, detail="invalid_spoolman_snapshot"
+        ) from None
+
+
+@router.post("/import/spoolman/connected/preview", dependencies=[Depends(require_auth)])
+async def preview_connected_inventory(actor: Admin, session: Database) -> ImportPreview:
+    snapshot = await _connected_snapshot(actor, session)
+    return stock.preview_snapshot(session, snapshot)
+
+
+@router.post("/import/spoolman/connected/switch", dependencies=[Depends(require_auth)])
+async def switch_connected_inventory(
+    payload: ConnectedSwitch, actor: Admin, session: Database
+) -> ImportReceipt:
+    snapshot = await _connected_snapshot(actor, session)
+    return stock.import_snapshot(session, actor, snapshot, switch_token=payload.preview)

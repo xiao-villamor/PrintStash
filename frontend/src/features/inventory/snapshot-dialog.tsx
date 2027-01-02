@@ -36,8 +36,7 @@ export function SnapshotDialog({
   connected?: boolean;
 }) {
   const text = useInventoryText();
-  const id = useId();
-  const [rows, setRows] = useState<unknown[]>([]);
+  const [rows, setRows] = useState<unknown[] | null>([]);
   const [confirmed, setConfirmed] = useState(false);
   const [reading, setReading] = useState(false);
   const [problem, setProblem] = useState("");
@@ -46,15 +45,20 @@ export function SnapshotDialog({
   const write = useSnapshotImport();
   const busy = reading || write.isPending;
 
-  async function read(file: File | undefined) {
+  async function read(file: File | undefined | null) {
     setProblem("");
     setRows([]);
     setConfirmed(false);
     write.reset();
     preview.reset();
-    if (!file) return;
+    if (file === undefined) return;
     setReading(true);
     try {
+      if (file === null) {
+        await preview.mutateAsync(null);
+        setRows(null);
+        return;
+      }
       if (file.size > 8 * 1024 * 1024) {
         setProblem(text("badFile"));
         return;
@@ -82,30 +86,36 @@ export function SnapshotDialog({
 
   function submit() {
     if (connected && (!confirmed || !summary?.switch_token)) return;
-    write.mutate(
-      connected && summary?.switch_token ? { snapshot: rows, preview: summary.switch_token } : rows,
-      {
-        onSuccess: (receipt) => {
-          toast.success(
-            text("imported", {
-              created: formatNumber(receipt.created),
-              unchanged: formatNumber(receipt.unchanged),
-            }),
-          );
-          onClose();
-        },
-        onError: (error) => {
-          if (isUnknownOutcome(error)) {
-            setProblem(text("unconfirmed"));
-            return;
-          }
-          const code = parseApiError(error).status;
-          if (code === 409) setProblem(text(connected ? "switchChanged" : "importConflict"));
-          else if (code === 422) setProblem(text("badSnapshot"));
-          else setProblem(userMessage(error));
-        },
+    const request =
+      connected && summary?.switch_token
+        ? { snapshot: rows ?? undefined, preview: summary.switch_token }
+        : rows;
+    if (request === null) return;
+    write.mutate(request, {
+      onSuccess: (receipt) => {
+        toast.success(
+          text("imported", {
+            created: formatNumber(receipt.created),
+            unchanged: formatNumber(receipt.unchanged),
+          }),
+        );
+        onClose();
       },
-    );
+      onError: (error) => {
+        if (isUnknownOutcome(error)) {
+          setProblem(text("unconfirmed"));
+          return;
+        }
+        const code = parseApiError(error).status;
+        if (code === 409) {
+          setConfirmed(false);
+          preview.reset();
+          setRows([]);
+          setProblem(text(connected ? "switchChanged" : "importConflict"));
+        } else if (code === 422) setProblem(text("badSnapshot"));
+        else setProblem(userMessage(error));
+      },
+    });
   }
 
   return (
@@ -122,7 +132,7 @@ export function SnapshotDialog({
           {connected && summary?.switch_token && (
             <Button
               type="button"
-              disabled={busy || !confirmed || !rows.length}
+              disabled={busy || !confirmed || rows?.length === 0}
               loading={write.isPending}
               onClick={submit}
             >
@@ -133,27 +143,18 @@ export function SnapshotDialog({
             <Button
               type="button"
               loading={write.isPending}
-              disabled={!rows.length || busy}
+              disabled={!rows?.length || busy}
               onClick={submit}
             >
-              {text("importCount", { count: formatNumber(rows.length) })}
+              {text("importCount", { count: formatNumber(rows?.length ?? 0) })}
             </Button>
           )}
         </>
       }
     >
       <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">{text("snapshotHelp")}</p>
-        <FormField label={text("snapshotFile")} htmlFor={id}>
-          <Input
-            type="file"
-            id={id}
-            disabled={busy}
-            accept=".json,application/json"
-            onChange={(event) => void read(event.target.files?.[0])}
-          />
-        </FormField>
-        {summary && <SnapshotSummary summary={summary} />}
+        <SnapshotSource connected={connected} busy={busy} read={read} />
+        {summary && <SnapshotSummary summary={summary} live={rows === null} />}
         {connected && summary?.switch_token ? (
           <SwitchConsent confirmed={confirmed} onChange={setConfirmed} />
         ) : (
@@ -173,6 +174,45 @@ export function SnapshotDialog({
   );
 }
 
+function SnapshotSource({
+  connected,
+  busy,
+  read,
+}: {
+  connected: boolean;
+  busy: boolean;
+  read: (file: File | null | undefined) => Promise<void>;
+}) {
+  const text = useInventoryText();
+  const id = useId();
+  return (
+    <>
+      {connected && (
+        <div className="space-y-2">
+          <p className="text-sm">{text("connectedHelp")}</p>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void read(null)}>
+            {text("readServer")}
+          </Button>
+        </div>
+      )}
+      <p className="text-sm text-muted-foreground">{text("snapshotHelp")}</p>
+      <FormField label={text("snapshotFile")} htmlFor={id}>
+        <Input
+          type="file"
+          id={id}
+          disabled={busy}
+          accept=".json,application/json"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            void read(file);
+          }}
+        />
+      </FormField>
+    </>
+  );
+}
+
 function SwitchConsent({
   confirmed,
   onChange,
@@ -183,7 +223,9 @@ function SwitchConsent({
   const text = useInventoryText();
   return (
     <label className="flex items-start gap-2 text-sm">
-      <Checkbox checked={confirmed} onChange={onChange} ariaLabel={text("switchConsent")} />
+      <span className="shrink-0">
+        <Checkbox checked={confirmed} onChange={onChange} ariaLabel={text("switchConsent")} />
+      </span>
       {text("switchConsent")}
     </label>
   );
@@ -191,14 +233,16 @@ function SwitchConsent({
 
 function SnapshotSummary({
   summary,
+  live,
 }: {
+  live: boolean;
   summary: NonNullable<ReturnType<typeof useSnapshotPreview>["data"]>;
 }) {
   const text = useInventoryText();
   return (
     <div role="status" className="space-y-1 text-sm">
       <p>
-        {text(summary.feeds ? "connectedSummary" : "snapshotPreview", {
+        {text(live ? "liveSummary" : summary.feeds ? "connectedSummary" : "snapshotPreview", {
           count: formatNumber(summary.new),
           archived: formatNumber(summary.archived),
           weight: formatNumber(summary.active_grams, { maximumFractionDigits: 3 }),

@@ -10706,6 +10706,21 @@
         "title": "ConfirmMaintenance",
         "type": "object"
       },
+      "ConnectedSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "preview": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Preview",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview"
+        ],
+        "title": "ConnectedSwitch",
+        "type": "object"
+      },
       "ConnectionCreate": {
         "additionalProperties": false,
         "properties": {
@@ -21239,8 +21254,8 @@
           }
         },
         "required": [
-          "snapshot",
-          "preview"
+          "preview",
+          "snapshot"
         ],
         "title": "InventorySwitch",
         "type": "object"
@@ -74955,6 +74970,78 @@
           }
         ],
         "summary": "Import Spoolman Snapshot",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/import/spoolman/connected/preview": {
+      "post": {
+        "operationId": "preview_connected_inventory_api_v1_inventory_import_spoolman_connected_preview_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Preview Connected Inventory",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/import/spoolman/connected/switch": {
+      "post": {
+        "operationId": "switch_connected_inventory_api_v1_inventory_import_spoolman_connected_switch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectedSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Switch Connected Inventory",
         "tags": [
           "inventory"
         ]

@@ -160,7 +160,8 @@ def charge_measured_run(
         attempt.state != StockAttemptState.COMMAND_PENDING
         or attempt.dispatch_number != job.dispatch_attempts
         or run.source != ProductionAttemptSource.VAULT
-        or run.state != PrintJobState.COMPLETED
+        or run.state
+        not in {PrintJobState.COMPLETED, PrintJobState.FAILED, PrintJobState.CANCELLED}
         or run.observed_finished_at is None
         or job.spool_id is None
         or set(attempt.demands_g) != {str(job.spool_id)}

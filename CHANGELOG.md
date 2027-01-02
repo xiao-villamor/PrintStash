@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Spoolman migration.** Preview current and archived rolls directly from
+  [your connected server](docs/provider-support.md#switch-from-a-connected-spoolman-server).
+  PrintStash checks balances again before switching and transfers verified
+  manual feeds and queued plans. Review transferred jobs before releasing them.
+
 - **Stock review.** Record measured grams per roll in one operation. Printer
   clients can follow committed [spool events](docs/provider-support.md#read-local-rolls-from-a-printer-client)
   over an authenticated WebSocket.
@@ -23,7 +28,7 @@
   QR label or export stock as CSV. When logging a print, enter the grams
   used to deduct them from a roll. Adding the first roll selects
   [local inventory](docs/provider-support.md#track-spools-locally). Select local rolls for printer
-  feeds and queue reservations. Completed single-roll jobs deduct measured
+  feeds and queue reservations. Completed, failed and cancelled single-roll jobs deduct measured
   usage when the printer supplies a matching final reading. Record purchase
   prices, dates, lots and custom fields. Diameter and density determine
   how many meters remain. Reuse a filament profile and group stock by

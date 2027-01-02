@@ -68,12 +68,14 @@ export function searchProductCatalog(
 }
 
 export function importSpoolmanSnapshot(
-  rows: unknown[] | { snapshot: unknown[]; preview: string },
+  rows: unknown[] | { snapshot?: unknown[]; preview: string },
 ): Promise<{ created: number; unchanged: number }> {
   return sendJson(
     Array.isArray(rows)
       ? `${inventoryPath}/import/spoolman`
-      : `${inventoryPath}/import/spoolman/switch`,
+      : rows.snapshot
+        ? `${inventoryPath}/import/spoolman/switch`
+        : `${inventoryPath}/import/spoolman/connected/switch`,
     "POST",
     rows,
   );
@@ -81,7 +83,7 @@ export function importSpoolmanSnapshot(
 
 type ReferenceStatus = "matched" | "missing" | "archived" | "mismatch" | "unverified";
 
-export function previewSpoolmanSnapshot(rows: unknown[]): Promise<{
+export function previewSpoolmanSnapshot(rows: unknown[] | null): Promise<{
   switch_token?: string;
   new: number;
   archived: number;
@@ -102,7 +104,13 @@ export function previewSpoolmanSnapshot(rows: unknown[]): Promise<{
     status: ReferenceStatus | "other_inventory";
   }[];
 }> {
-  return sendJson(`${inventoryPath}/import/spoolman/preview`, "POST", rows);
+  return sendJson(
+    rows === null
+      ? `${inventoryPath}/import/spoolman/connected/preview`
+      : `${inventoryPath}/import/spoolman/preview`,
+    "POST",
+    rows,
+  );
 }
 
 const manufacturers = inventoryPath + "/manufacturers";

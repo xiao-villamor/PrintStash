@@ -175,7 +175,10 @@ class ImportPreview(BaseModel):
     conflicts: list[int]
 
 
-class InventorySwitch(BaseModel):
+class ConnectedSwitch(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    snapshot: SpoolmanSnapshot
     preview: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class InventorySwitch(ConnectedSwitch):
+    snapshot: SpoolmanSnapshot

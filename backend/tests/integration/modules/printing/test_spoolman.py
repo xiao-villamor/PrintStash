@@ -35,6 +35,16 @@ class TestSpoolmanClient:
         with pytest.raises(SpoolmanError):
             asyncio.run(client.health_check())
 
+    def test_list_spools_rejects_truncated_inventory(self):
+        client = SpoolmanClient("http://spoolman.local:7912")
+        response = _mock_resp(200, [{"id": 1}])
+        response.headers = {"x-total-count": "2"}
+        with patch("app.modules.printing.spoolman.get_http_client") as http:
+            http.return_value.request = AsyncMock(return_value=response)
+            with pytest.raises(SpoolmanError) as error:
+                asyncio.run(client.list_spools(include_archived=True))
+        assert error.value.public_detail()["reason"] == "malformed_inventory"
+
     def test_list_spools_accepts_an_empty_array(self):
         client = SpoolmanClient("http://spoolman.local:7912")
         with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:

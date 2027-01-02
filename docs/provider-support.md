@@ -615,10 +615,15 @@ values. Archived rolls also supply suggestions.
 ### Switch from a connected Spoolman server
 
 Back up PrintStash and Spoolman. Finish active prints and settle
-pending stock reviews. Pause any external writers before exporting current
-balances. In **Materials → Preview migration**, open the JSON export described
-below. Include all rolls assigned to manual feeds or queued jobs in the
-first file. Each must be
+pending stock reviews. Pause external writers until the switch finishes.
+In **Materials → Preview migration**, choose **Read from Spoolman** to
+preview up to 1,000 rolls from the enabled connection, including archived
+rolls. Check the count against Spoolman. PrintStash reads the inventory
+again when you confirm. If stock changed, read it again and review the new
+totals. The two servers cannot lock each other during the switch.
+
+Alternatively, open the JSON export described below. For larger inventories,
+include all rolls assigned to manual feeds or queued jobs in the first file. Each must be
 active and match both the saved spool ID and the filament ID. Clear any
 unverified links or unsupported assignments first. Printer-reported numbers
 from other inventories stay external.
@@ -628,9 +633,9 @@ or whole-print assignment has a verified roll on this server. The exported
 material and color must match the saved reservation. Jobs without a verified
 plan block the switch. Finish or remove those jobs first.
 
-Check the printer names, feeds, balances and source server. The export does
+Check the printer names, feeds, balances and source server. A JSON file does
 not prove which server produced it. Confirm the backup and choose **Switch
-to local inventory**. PrintStash checks the file and assignments again, clears
+to local inventory**. PrintStash checks the snapshot and assignments again, clears
 the saved Spoolman URL and API key, disables write-back, imports balances and
 updates manual feeds and queued plans to the new roll IDs in one transaction.
 Transferred jobs stay on hold. In **Review stock**, check the new balances
@@ -749,7 +754,7 @@ Scrape `/api/v1/inventory/metrics` with a read-only administrator API
 token as a bearer token. This endpoint is separate from the general server
 metrics. During an active or paused single-roll print, Materials shows measured grams
 separately from the recorded balance. The corresponding gauge is
-`printstash_spool_in_progress_grams`. A successful print with reliable final
+`printstash_spool_in_progress_grams`. A single-roll print with reliable final
 measurements records one deduction. Multi-roll totals remain unattributed.
 
 Each series carries only the local `spool_id`. Track
@@ -778,7 +783,7 @@ the job to reserve it. Queue reservations use the slicer’s demand. For
 example, after one job reserves 60 g on a 100 g roll, a second 60 g job
 needs 20 g more. Open **Review stock** in the queue to change its assignment.
 
-When a single-roll print finishes successfully, PrintStash converts the
+When a single-roll print completes, fails or is cancelled, PrintStash converts the
 printer’s final extrusion length to grams and records the deduction once.
 A missing or inconsistent final reading, several rolls, an intervening
 weighing, or insufficient stock leaves the attempt for review. Check the

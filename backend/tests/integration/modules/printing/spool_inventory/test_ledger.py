@@ -28,14 +28,18 @@ from tests.factories.protocols import MakeLocalSpool
 
 class TestLocalStockExecution:
     @pytest.mark.parametrize(
-        ("grams", "final_mm", "expected"),
+        ("grams", "final_mm", "expected", "state"),
         [
-            (3.4567, 1200, 96543),
-            (None, 1200, 100000),
-            (0, 1200, 100000),
-            (101, 1200, 100000),
-            (3.4567, None, 100000),
-            (3.4567, 10, 100000),
+            (3.4567, 1200, 96543, PrintJobState.COMPLETED),
+            (3.4567, 1200, 96543, PrintJobState.CANCELLED),
+            (3.4567, 1200, 96543, PrintJobState.FAILED),
+            (3.4567, None, 100000, PrintJobState.CANCELLED),
+            (3.4567, 10, 100000, PrintJobState.FAILED),
+            (None, 1200, 100000, PrintJobState.COMPLETED),
+            (0, 1200, 100000, PrintJobState.COMPLETED),
+            (101, 1200, 100000, PrintJobState.COMPLETED),
+            (3.4567, None, 100000, PrintJobState.COMPLETED),
+            (3.4567, 10, 100000, PrintJobState.COMPLETED),
         ],
     )
     def test_terminal_replay_preserves_measured_balance(
@@ -45,6 +49,7 @@ class TestLocalStockExecution:
         grams,
         final_mm,
         expected,
+        state,
     ):
         roll = make_local_spool(
             "Copper",
@@ -59,7 +64,7 @@ class TestLocalStockExecution:
             db_session,
             file,
             printer=printer,
-            state=PrintJobState.COMPLETED,
+            state=state,
             started_at=utcnow(),
             finished_at=utcnow(),
             filament_used_g=grams,

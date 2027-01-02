@@ -1155,6 +1155,60 @@ class TestSpoolmanSnapshot:
         )
         assert response.status_code == 403
 
+    def test_connected_switch_rechecks_balances(
+        self, client: TestClient, auth_headers, make_system_config, monkeypatch
+    ):
+        from app.modules.printing.spoolman import SpoolmanClient
+
+        make_system_config(spoolman_base_url=SPOOLMAN_URL, spoolman_enabled=True)
+        row = dict(self.item)
+
+        async def inventory(self, *, include_archived):
+            assert include_archived
+            return [row]
+
+        monkeypatch.setattr(SpoolmanClient, "list_spools", inventory)
+        url = self.path + "/connected"
+
+        def preview():
+            return client.post(url + "/preview", headers=auth_headers).json()[
+                "switch_token"
+            ]
+
+        def switch(token):
+            return client.post(
+                url + "/switch", headers=auth_headers, json={"preview": token}
+            )
+
+        first = preview()
+        row["remaining_weight"] = 100
+        assert switch(first).status_code == 409
+        assert (
+            client.get(INVENTORY, headers=auth_headers).json()["source"] == "spoolman"
+        )
+        assert switch(preview()).json()["created"] == 1
+        [roll] = client.get(INVENTORY, headers=auth_headers).json()["spools"]
+        assert roll["remaining_g"] == 100
+        assert roll["archived"]
+
+    def test_connected_preview_refuses_incomplete_stock(
+        self, client: TestClient, auth_headers, make_system_config, monkeypatch
+    ):
+        from app.modules.printing.spoolman import SpoolmanClient
+
+        make_system_config(spoolman_base_url=SPOOLMAN_URL, spoolman_enabled=True)
+
+        async def inventory(self, *, include_archived):
+            return [{"id": 1}]
+
+        monkeypatch.setattr(SpoolmanClient, "list_spools", inventory)
+        assert (
+            client.post(
+                self.path + "/connected/preview", headers=auth_headers
+            ).status_code
+            == 422
+        )
+
     def test_switch_remaps_manual_feeds_only_after_fresh_preview(
         self,
         client: TestClient,

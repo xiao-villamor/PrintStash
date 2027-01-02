@@ -23,7 +23,9 @@ queue reservations, live usage, measured per-roll adjustments, CSV export,
 snapshot preview and import, monitoring and authenticated spool HTTP and WebSocket routes.
 
 With Spoolman connected, **Materials → Preview migration** compares the saved
-printer feeds and active print plans with a Spoolman JSON export. It lists
+printer feeds and active print plans with stock read directly from the server
+or a Spoolman JSON export. Direct migration reads the stock again before
+switching. A changed balance requires a new preview. The preview lists
 each planned tool and flags selections from a different inventory, missing or archived rolls,
 different filament IDs and assignments that cannot be verified. Previewing leaves the connection and printer assignments unchanged.
 Once active prints finish and stock reviews are settled, an administrator can
@@ -40,6 +42,9 @@ profile leaves existing rolls unchanged.
 Each record keeps its own value. **Materials → Custom fields** lets operators
 define fields before registering stock. Suggestions remain available while a
 definition or a saved value exists.
+
+Single-roll jobs can deduct measured usage after completion, failure or
+cancellation. A missing or inconsistent final counter leaves stock for review.
 
 Printer companions can [report measured extrusion by tool](provider-support.md#report-measured-extrusion-by-tool)
 for completed local prints. PrintStash checks the assignments and total, then
