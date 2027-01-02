@@ -77,6 +77,17 @@
             ],
             "title": "Printer Name"
           },
+          "production_attempt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Production Attempt Id"
+          },
           "receipt_id": {
             "anyOf": [
               {
@@ -26735,6 +26746,29 @@
           "address"
         ],
         "title": "McpAccessRead",
+        "type": "object"
+      },
+      "MeasuredTools": {
+        "additionalProperties": false,
+        "properties": {
+          "production_attempt_id": {
+            "$ref": "#/components/schemas/PositiveID"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolMeasurement"
+            },
+            "maxItems": 64,
+            "minItems": 2,
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "production_attempt_id",
+          "tools"
+        ],
+        "title": "MeasuredTools",
         "type": "object"
       },
       "MeasuredVolumeRead": {
@@ -54295,6 +54329,36 @@
           "access_token"
         ],
         "title": "TokenResponse",
+        "type": "object"
+      },
+      "ToolMeasurement": {
+        "additionalProperties": false,
+        "properties": {
+          "length_mm": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Length Mm",
+            "type": "number"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/PositiveID"
+          },
+          "spool_id": {
+            "$ref": "#/components/schemas/PositiveID"
+          },
+          "tool_index": {
+            "minimum": 0.0,
+            "title": "Tool Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tool_index",
+          "spool_id",
+          "revision",
+          "length_mm"
+        ],
+        "title": "ToolMeasurement",
         "type": "object"
       },
       "TrashImpactRead": {
@@ -100363,7 +100427,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AttemptAccountingDecision"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AttemptAccountingDecision"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MeasuredTools"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },

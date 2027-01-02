@@ -107,6 +107,20 @@ class DeductRoll(ReservationRequest):
     grams: Decimal = Field(gt=0, le=1_000_000, allow_inf_nan=False, decimal_places=3)
 
 
+class ToolMeasurement(ReservationRequest):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    tool_index: int = Field(ge=0)
+    spool_id: PositiveID
+    revision: PositiveID
+    length_mm: float = Field(ge=0, le=1_000_000_000, allow_inf_nan=False)
+
+
+class MeasuredTools(ReservationRequest):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    production_attempt_id: PositiveID
+    tools: list[ToolMeasurement] = Field(min_length=2, max_length=MAX_SPOOLS)
+
+
 class AttemptAccountingDecision(ReservationRequest):
     spools: list[RollAccountingDecision | DeductRoll] = Field(
         min_length=1, max_length=MAX_SPOOLS
@@ -277,6 +291,9 @@ class AccountingRoll(BaseModel):
 
 
 class AccountingItem(BaseModel):
+    production_attempt_id: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     local_rolls: dict[int, AccountingRoll] = Field(default_factory=dict)
     attempt_id: int
     job_id: int | None

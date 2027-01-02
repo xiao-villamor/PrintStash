@@ -555,6 +555,41 @@ Enter only the amount still owed after any manual weighing. A combined printer
 measurement cannot tell which roll supplied how much. **Save accounting**
 applies all shares together. If a balance changed, recheck stock first.
 
+### Report measured extrusion by tool
+
+A companion with an administrator session and final extrusion counters can
+settle a completed local print that used a per-tool plan with several rolls.
+The companion must know which job and physical run its counters belong to.
+Leave the print for review if that link is uncertain, a feed changed, or
+the only numbers available are slicer estimates or a combined counter.
+
+1. Read `GET /api/v1/spoolman/reservations/queue`. In `accounting`, find the
+   matching job and printer. Check `can_account`, the production attempt and
+   the local rolls. Use the revision for each roll from `local_rolls`.
+2. POST to `/api/v1/spoolman/reservations/attempts/{attempt_id}/accounting`
+   with the item's `etag` in the `If-Match` header. Send one measurement for
+   every planned tool, including zero for an unused tool. For example, a
+   1,200 mm run could have the following report.
+
+```json
+{
+  "production_attempt_id": 42,
+  "tools": [
+    {"tool_index": 0, "spool_id": 7, "revision": 3, "length_mm": 500},
+    {"tool_index": 1, "spool_id": 9, "revision": 1, "length_mm": 700}
+  ]
+}
+```
+
+PrintStash matches the sum to the run’s recorded length and checks the
+tool assignments. It adds lengths for tools sharing a roll before converting
+to milligrams with that roll’s diameter and density. A missing measurement,
+changed balance since start, unknown dimensions on a used roll or insufficient
+stock leaves the entire report unapplied. A successful report retires the
+accounting item. After a lost response, read the queue and movement history
+again. A repeated submission with the old tag returns HTTP 412.
+Do not also send individual usage deductions for the same print.
+
 ### Reuse inventory fields
 
 In **Materials → Custom fields**, save a name and a type before registering

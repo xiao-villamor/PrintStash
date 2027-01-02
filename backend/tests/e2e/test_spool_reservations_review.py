@@ -246,3 +246,85 @@ class TestSpoolReservationReview:
         after = await review()
         assert not after["held"] and after["planned"] == before["planned"]
         assert provider.spools[1]["remaining_weight"] == 100
+
+    @pytest.mark.asyncio
+    async def test_companion_reports_an_unused_tool(
+        self, api, superuser_headers, e2e_db
+    ):
+        from app.core.time import utcnow
+        from app.db.models import PrintJobState
+        from app.modules.printing import (
+            print_spools,
+            production_attempts,
+            spoolman_editing,
+        )
+        from app.modules.printing.spool_inventory import source
+        from tests.factories import build_print_job
+        from tests.factories.local_spools import build_local_spool
+
+        rolls = [
+            build_local_spool(
+                e2e_db,
+                name,
+                remaining_g=100,
+                specifications={"diameter_mm": 2, "density_g_cm3": 1},
+            )
+            for name in ("Copper", "Silver")
+        ]
+        target = source.stock_target(*spoolman_editing.read(e2e_db))
+        assert target is not None
+        job = build_print_job(
+            e2e_db,
+            a_gcode_artifact(e2e_db, "Local tools"),
+            printer=build_printer(e2e_db),
+            state=PrintJobState.COMPLETED,
+            started_at=utcnow(),
+            finished_at=utcnow(),
+            filament_used_mm=1000,
+        )
+        plan = [
+            print_spools.PlannedSpool(
+                i, print_spools.SpoolSnapshot(roll.id, roll.name, None)
+            )
+            for i, roll in enumerate(rolls)
+        ]
+        print_spools.stage_plan(
+            e2e_db, job, plan, selection_target=print_spools.VerifiedSpoolTarget(target)
+        )
+        e2e_db.commit()
+        production_attempts.record(
+            e2e_db,
+            job,
+            observed=True,
+            end_observed=True,
+            terminal_usage=True,
+            terminal_filament_mm=1000,
+        )
+        e2e_db.commit()
+        headers = superuser_headers
+        review = await api.get(_ROOT + "/queue", headers=headers)
+        assert review.status_code == 200, review.text
+        [item] = review.json()["accounting"]
+        tools = [
+            {
+                "tool_index": i,
+                "spool_id": roll.id,
+                "revision": item["local_rolls"][str(roll.id)]["revision"],
+                "length_mm": mm,
+            }
+            for i, (roll, mm) in enumerate(zip(rolls, [1000, 0], strict=True))
+        ]
+        result = await api.post(
+            _ROOT + f"/attempts/{item['attempt_id']}/accounting",
+            headers={**headers, "If-Match": item["etag"]},
+            json={
+                "production_attempt_id": item["production_attempt_id"],
+                "tools": tools,
+            },
+        )
+        assert result.status_code == 200, result.text
+        stock = await api.get("/api/v1/inventory", headers=headers)
+        assert [row["remaining_g"] for row in stock.json()["spools"]] == [96.858, 100]
+        assert (await api.get(_ROOT + "/queue", headers=headers)).json()[
+            "accounting"
+        ] == []

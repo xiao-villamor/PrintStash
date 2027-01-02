@@ -53,6 +53,7 @@ from app.modules.printing.printer_provider import (
     capabilities_for_provider,
 )
 from app.modules.printing.spool_inventory import source as inventory_source
+from app.modules.printing.spool_inventory import tool_usage
 from app.modules.printing.spool_reservations import StockReason
 from app.schemas.editing import EditingBase, EditPrecondition
 from app.schemas.feed_assignments import FeedSelection
@@ -67,6 +68,7 @@ from app.schemas.spool_reservations import (
     HeldPlanReceipt,
     ManualLoadingRead,
     MarginRead,
+    MeasuredTools,
     ObservationRead,
     ObservationState,
     PreservedPlanRole,
@@ -689,6 +691,9 @@ def _visible_accounting(
     }
     return [
         AccountingItem(
+            production_attempt_id=item.production_attempt_id
+            if inventory_source.is_local_target(item.selection_target)
+            else None,
             local_rolls={
                 key: local_rolls[key] for key in item.spool_ids if key in local_rolls
             },
@@ -1320,7 +1325,7 @@ def account_attempt(
     session: Session,
     actor: stock.StockActor,
     attempt_id: int,
-    body: AttemptAccountingDecision,
+    body: AttemptAccountingDecision | MeasuredTools,
     precondition: EditPrecondition,
 ) -> AttemptAccountingReceipt:
     aggregate = _attempt_aggregate(attempt_id)
@@ -1353,6 +1358,8 @@ def account_attempt(
         edit, _ = spoolman_editing.read(session)
         if base.edit_epoch != edit.edit_epoch:
             raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
+        if isinstance(body, MeasuredTools):
+            body = tool_usage.decision(session, pending, body)
         resolutions = {
             item.spool_id: SpoolConsumptionResolution.ALREADY_ACCOUNTED
             if isinstance(item, DeductRoll)

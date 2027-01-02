@@ -2457,3 +2457,138 @@ class TestLocalReservations:
         db_session.refresh(first)
         db_session.refresh(second)
         assert (first.remaining_mg, second.remaining_mg) == (87655, 25000)
+
+    @pytest.mark.parametrize("reweighed", [False, True])
+    def test_tool_lengths_charge_each_roll_once(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        make_local_spool,
+        reweighed,
+    ):
+        from app.core.time import utcnow
+        from app.db.models import (
+            PrintJobState,
+            SpoolReservationAttempt,
+            StockAttemptState,
+        )
+        from app.modules.printing import (
+            print_spools,
+            production_attempts,
+            spoolman_editing,
+        )
+        from app.modules.printing.spool_inventory import source
+        from tests.factories import (
+            build_file,
+            build_model,
+            build_print_job,
+            build_printer,
+        )
+
+        first = make_local_spool(
+            "Copper",
+            remaining_g=100,
+            specifications={"diameter_mm": 2, "density_g_cm3": 1.25},
+        )
+        second = make_local_spool(
+            "Silver",
+            remaining_g=50,
+            specifications={"diameter_mm": 2, "density_g_cm3": 1},
+        )
+        target = source.stock_target(*spoolman_editing.read(db_session))
+        assert target is not None
+        printer = build_printer(db_session)
+        job = build_print_job(
+            db_session,
+            build_file(db_session, build_model(db_session)),
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            started_at=utcnow(),
+            finished_at=utcnow(),
+            filament_used_mm=1200,
+        )
+        plan = [
+            print_spools.PlannedSpool(
+                i, print_spools.SpoolSnapshot(roll.id, roll.name, None)
+            )
+            for i, roll in enumerate([first, second, first])
+        ]
+        print_spools.stage_plan(
+            db_session,
+            job,
+            plan,
+            selection_target=print_spools.VerifiedSpoolTarget(target),
+        )
+        attempt = SpoolReservationAttempt(
+            selection_target=target,
+            job_id=job.id,
+            printer_id=printer.id,
+            plate_index=job.plate_index,
+            dispatch_number=job.dispatch_attempts,
+            state=StockAttemptState.COMMAND_PENDING,
+            demands_g={str(first.id): "10", str(second.id): "20"},
+        )
+        db_session.add(attempt)
+        db_session.commit()
+        run = production_attempts.record(
+            db_session,
+            job,
+            observed=True,
+            end_observed=True,
+            terminal_usage=True,
+            terminal_filament_mm=1200,
+        )
+        assert run is not None
+        db_session.commit()
+        [item] = client.get(ROOT + "/queue", headers=auth_headers).json()["accounting"]
+        url = ROOT + f"/attempts/{attempt.id}/accounting"
+        headers = {**auth_headers, "If-Match": item["etag"]}
+        tools = [
+            {
+                "tool_index": i,
+                "spool_id": entry.spool.spool_id,
+                "revision": 1,
+                "length_mm": mm,
+            }
+            for i, (entry, mm) in enumerate(zip(plan, [300, 700, 200], strict=True))
+        ]
+        report = {"production_attempt_id": run.id, "tools": tools}
+        for change in [
+            {"production_attempt_id": run.id + 1},
+            {"tools": tools[:-1]},
+            {"tools": [tools[0], tools[1], tools[0]]},
+            {"tools": [*tools[:2], {**tools[2], "length_mm": 199}]},
+            {"tools": [*tools[:2], {**tools[2], "spool_id": second.id}]},
+            {"tools": [*tools[:2], {**tools[2], "revision": 2}]},
+        ]:
+            response = client.post(url, headers=headers, json={**report, **change})
+            assert response.status_code in {409, 422}, response.text
+        db_session.refresh(first)
+        db_session.refresh(second)
+        assert (first.remaining_mg, second.remaining_mg) == (100000, 50000)
+        if reweighed:
+            weighed = client.post(
+                f"/api/v1/inventory/spools/{second.id}/weigh",
+                headers=auth_headers,
+                json={
+                    "operation_id": str(uuid4()),
+                    "revision": 1,
+                    "kind": "net",
+                    "grams": 49,
+                    "reason": "After printing",
+                },
+            )
+            assert weighed.status_code == 200, weighed.text
+            tools[1]["revision"] = weighed.json()["revision"]
+            assert client.post(url, headers=headers, json=report).status_code == 409
+            db_session.refresh(first)
+            db_session.refresh(second)
+            assert (first.remaining_mg, second.remaining_mg) == (100000, 49000)
+            return
+        response = client.post(url, headers=headers, json=report)
+        assert response.status_code == 200, response.text
+        assert client.post(url, headers=headers, json=report).status_code == 412
+        db_session.refresh(first)
+        db_session.refresh(second)
+        assert (first.remaining_mg, second.remaining_mg) == (98037, 47801)

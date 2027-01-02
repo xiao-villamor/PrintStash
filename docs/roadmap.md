@@ -37,10 +37,14 @@ Each record keeps its own value. **Materials → Custom fields** lets operators
 define fields before registering stock. Suggestions remain available while a
 definition or a saved value exists.
 
+Printer companions can [report measured extrusion by tool](provider-support.md#report-measured-extrusion-by-tool)
+for completed local prints. PrintStash checks the assignments and total, then
+deducts each roll’s share once. Combined totals still need operator review.
+
 The remaining goal is to support the workflows people rely on in Spoolman.
 
-- Automatically reconcile multiple feeds when a printer identifies each
-  roll’s usage. Keep combined totals available for operator review.
+- Connect printer adapters that expose measured per-tool lengths directly
+  to multi-feed accounting. Verify real feed changes on hardware.
 - Transfer printer and queue assignments and verify imported tag mappings when
   an existing installation switches inventory owners.
 - Support printer clients that use the Spoolman API. Verify the workflows

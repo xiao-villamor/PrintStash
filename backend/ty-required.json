@@ -420,6 +420,7 @@
     "app/modules/printing/spool_inventory/source.py",
     "app/modules/printing/spool_inventory/specifications.py",
     "app/modules/printing/spool_inventory/stock.py",
+    "app/modules/printing/spool_inventory/tool_usage.py",
     "app/modules/search/__init__.py",
     "app/modules/search/access.py",
     "app/modules/search/calendar.py",
